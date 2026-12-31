@@ -512,10 +512,12 @@ function updateCrab(e, dt) {
   if (e.stun > 0) e.vx = approach(e.vx, 0, 700 * dt);
   else {
     const chase = Math.abs(dx) < 380 && Math.abs(p.y - e.y) < 160;
-    if (chase && Math.abs(dx) > 8) e.face = Math.sign(dx);
-    e.vx = e.face * (chase ? 200 : 70);
+    // once under you it waits, and only sets off again when you have clearly moved
+    if (!chase || Math.abs(dx) > 44) e.wait = false; else if (Math.abs(dx) < 12) e.wait = true;
+    if (chase && !e.wait) e.face = Math.sign(dx) || e.face;
+    e.vx = e.wait ? 0 : e.face * (chase ? 200 : 70);
     const edge = !solidAt(e.face > 0 ? e.x + e.w + 6 : e.x - 6, e.y + e.h + 6, false);
-    if (e.onGround && edge) { e.vx = 0; if (!chase) e.face = -e.face; }
+    if (e.onGround && edge && !e.wait) { e.vx = 0; if (!chase) e.face = -e.face; }
     else if (!chase && Math.abs(e.x - e.home) > 120) e.face = Math.sign(e.home - e.x);
   }
   e.vy = Math.min(e.vy + GRAV * dt, 1100);
