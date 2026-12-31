@@ -33,7 +33,7 @@
   <div id="menu" class="overlay">
     <div id="caught" class="caught hidden">You have been caught!</div>
     <h1>RELIC QUEST</h1>
-    <div class="sub">Outrun the raptors and pterodactyls, climb the volcano, brave the toxic swamp, and win every boss's relic.</div>
+    <div class="sub">Outrun the raptors and pterodactyls, beat every boss, and win all five relics.</div>
     <button id="play">Play</button>
     <div class="levels" id="levels"></div>
     <canvas id="shelf" width="1440" height="192" role="img" aria-label="The five relics"></canvas>
@@ -64,9 +64,10 @@ function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; le
 // ---------- save ----------
 let save = { current: 1, unlocked: 1, won: false, relics: [] };
 try { const s = JSON.parse(localStorage.getItem('omeletteQuest')); if (s) save = Object.assign(save, s); } catch (e) {}
-if (save.won && !save.relics[0]) { save.relics[0] = true; save.unlocked = Math.max(save.unlocked, 12); } // saves from before chapter 2
+if (save.won) save.relics[0] = true; // saves from before there were relics
 function persist() { try { localStorage.setItem('omeletteQuest', JSON.stringify(save)); } catch (e) {} }
-const LAST_LEVEL = 22; // raise this when the next boss is built
+const LAST_LEVEL = 33; // raise this when the next boss is built
+save.relics.forEach((got, i) => { if (got) save.unlocked = Math.max(save.unlocked, Math.min(11 * i + 12, LAST_LEVEL)); }); // a relic opens the next chapter
 const UNLOCK_ALL = new URLSearchParams(location.search).has('unlock'); // for play-testing
 const qLevel = new URLSearchParams(location.search).get('level');
 if (qLevel) { const n = clamp(parseInt(qLevel, 10) || 1, 1, LAST_LEVEL); save.current = n; save.unlocked = Math.max(save.unlocked, n); }
@@ -112,6 +113,8 @@ const sfx = {
   chomp: () => { tone(240, 0.09, 'square', 0.08, 70); noise(0.12, 0.2, 1800); },
   whip: () => { noise(0.16, 0.2, 3200); tone(700, 0.14, 'sawtooth', 0.03, 160); },
   spit: () => tone(180, 0.18, 'triangle', 0.09, 520),
+  splash: () => noise(0.25, 0.09, 1500),
+  pop: () => tone(700, 0.08, 'sine', 0.09, 1500),
   wilt: () => tone(420, 2.2, 'triangle', 0.07, 60),
   berry: () => arp([660, 880, 1175], 70, 'triangle'),
 };
@@ -154,7 +157,9 @@ const BOSSES = [
   { level: 22, name: 'VENOMOUS FLYTRAP', short: 'Venomous Flytrap', relic: 'Toxic herb', got: 'You got the toxic herb!', sub: 'Careful. Do not put it in the omelette.',
     hint: 'Only its roots can be hurt. Club them!',
     make: () => makeFlytrap(), update: updateFlytrap, strike: strikeFlytrap, draw: drawFlytrap },
-  { level: 33, short: 'Emperor Sharktooth', relic: 'Shark tooth' },    // 3 hearts, fast: bite and charge, bubbles (1 heart)
+  { level: 33, name: 'EMPEROR SHARKTOOTH', short: 'Emperor Sharktooth', relic: 'Shark tooth', got: 'You got the shark tooth!', sub: 'It is still sharp. Mind your fingers.',
+    hint: 'He is fast! Jump his charge, then hit him. Pop the bubbles with your club.',
+    make: () => makeShark(), update: updateShark, strike: strikeShark, draw: drawShark },
   { level: 44, short: 'Supernova Phoenix', relic: 'Phoenix feather' }, // 4 hearts: star minions, black hole, rainbow beam, swoop and peck
   { level: 55, short: 'Reptilian Giant', relic: 'Lizard scale' },      // about 4 hearts: crocodiles, acid breath, charge, bite, tail whip, claw swipe
   { level: 56, short: 'The Chimaera' },                                // 5 hearts: takes every relic first, then lasers, bite and lunge, knights, tail whip, charge
@@ -162,6 +167,7 @@ const BOSSES = [
 const bossAt = n => BOSSES.find(b => b.level === n && b.make);
 const isHot = n => n === 10 || n === 11;
 const isSwamp = n => n >= 12 && n <= 22;
+const isCoast = n => n >= 23 && n <= 33;
 
 // ---------- level building ----------
 function makeRaptor(x, groundY) {
@@ -176,15 +182,25 @@ function makeFlower(x, y, hp = 6) {
   return { type: 'flower', x, y, w: 38, h: 46, vx: 0, vy: 0, hp, maxHp: hp, face: -1, state: 'idle', t: 0.4 + Math.random() * 0.5,
     flash: 0, stun: 0, anim: Math.random() * 6, lastSwing: -1, dead: false, onGround: false };
 }
+function makeCrab(x, groundY) {
+  return { type: 'crab', x, y: groundY - 32, w: 48, h: 32, vx: 0, vy: 0, hp: 6, maxHp: 6, face: -1, home: x, flash: 0, stun: 0, anim: Math.random() * 6, lastSwing: -1, dead: false, onGround: false };
+}
+// leaps out of the water in the pits
+function makeFish(cx) {
+  return { type: 'fish', x: cx - 20, y: GROUND + 70, w: 40, h: 26, vx: 0, vy: 0, hp: 2, maxHp: 2, face: -1, state: 'under', t: 0.6 + Math.random() * 1.5, flash: 0, anim: 0, lastSwing: -1, dead: false };
+}
+function makeBubble(x, y, a) {
+  return { type: 'bubble', x: x - 17, y: y - 17, w: 34, h: 34, vx: Math.cos(a) * 190, vy: Math.sin(a) * 190, hp: 1, maxHp: 1, face: 1, t: 4.5, flash: 0, anim: Math.random() * 6, lastSwing: -1, dead: false };
+}
 function makeRex() {
   return { x: 650, y: GROUND - 200, w: 230, h: 200, vx: 0, face: -1, hp: 100, maxHp: 100, state: 'intro', t: 2.0,
     flash: 0, hitPlayer: false, lastSwing: -1, anim: 0, deadT: 0, turn: 0 };
 }
 
 function buildLevel(n) {
-  const rng = mulberry32(n * 7919 + 13), k = n > 11 ? n - 11 : n; // k: how deep into its chapter
+  const rng = mulberry32(n * 7919 + 13), k = (n - 1) % 11 + 1; // k: how deep into its chapter
   const L = { n, solids: [], enemies: [], decor: [], width: 0, exit: null, crater: null, volcano: null, spawn: { x: 90, y: GROUND - 52 } };
-  const grounds = [];
+  const grounds = [], pits = [];
   const addGround = (x, w) => {
     const s = { x, y: GROUND, w, h: 400, kind: 'ground' };
     L.solids.push(s); grounds.push(s);
@@ -197,7 +213,7 @@ function buildLevel(n) {
   addGround(0, 640);
   let x = 640;
   while (x < len) {
-    if (rng() < 0.3 + k * 0.035) x += Math.min(150, 70 + rng() * (40 + k * 6));
+    if (rng() < 0.3 + k * 0.035) { const gap = Math.min(150, 70 + rng() * (40 + k * 6)); pits.push(x + gap / 2); x += gap; }
     const w = 220 + rng() * 380;
     addGround(x, w);
     if (rng() < 0.55 + k * 0.02) {
@@ -229,15 +245,16 @@ function buildLevel(n) {
     L.volcano = { x0: bx - 160, x1: L.width + 260, peak };
     enemyEnd = bx;
   }
-  const swamp = isSwamp(n), nR = swamp ? 4 + k : 2 + n, nP = swamp ? 1 + Math.floor(k * 0.4) : 1 + Math.floor(n * 0.7);
+  const swamp = isSwamp(n), coast = isCoast(n), later = n > 11, nR = later ? 4 + k : 2 + n, nP = later ? 1 + Math.floor(k * 0.4) : 1 + Math.floor(n * 0.7);
   const cand = grounds.filter(g => g.x + g.w > 900 && g.x < enemyEnd && g.w > 160);
   for (let i = 0; i < nR && cand.length; i++) {
     const g = cand[Math.floor(rng() * cand.length)];
     const lo = Math.max(g.x + 20, 900), hi = g.x + g.w - 74;
     const ex = lo + rng() * Math.max(0, hi - lo);
-    L.enemies.push(swamp && i % 4 !== 3 ? makeFlower(ex, GROUND - 46) : makeRaptor(ex, GROUND)); // swamp: mostly flowers, some raptors
+    L.enemies.push(i % 4 === 3 || !later ? makeRaptor(ex, GROUND) : swamp ? makeFlower(ex, GROUND - 46) : makeCrab(ex, GROUND)); // later chapters: mostly their own minion, some raptors
   }
   for (let i = 0; i < nP; i++) L.enemies.push(makePtero(1000 + rng() * Math.max(200, enemyEnd - 1100), 110 + rng() * 90));
+  if (coast) pits.forEach((px, i) => { if (i % 2 && px > 900) L.enemies.push(makeFish(px)); });
   addBerries(L, 500, enemyEnd, false);
   return L;
 }
@@ -260,6 +277,7 @@ function buildBoss(n) {
     spawn: { x: n === 11 ? 465 : 150, y: -140 },
     solids: [
       ...(n === 11 ? [P(150, 360, 110), P(700, 360, 110), P(430, 360, 100), P(40, 245, 150), P(770, 245, 150), P(400, 245, 160)]
+        : n === 33 ? [P(160, 360, 140), P(660, 360, 140), P(40, 250, 120), P(800, 250, 120), P(400, 250, 160)]
         : [P(130, 360, 130), P(700, 360, 130), P(40, 250, 130), P(790, 250, 130), P(262, 250, 100), P(598, 250, 100)]),
       { x: -200, y: GROUND, w: 1360, h: 300, kind: 'ground' },
       { x: -200, y: -900, w: 240, h: 1700, kind: 'wall' },
@@ -285,7 +303,7 @@ function startLevel(n) {
   cam.x = level.fixedCam ? 0 : clamp(player.x - W * 0.42, 0, Math.max(0, level.width - W));
   cam.y = level.fixedCam ? 0 : Math.min(0, player.y - 190);
   state = 'PLAYING'; stateT = 0;
-  banner = B ? 'LEVEL ' + n + ': ' + B.name : n === 10 ? 'LEVEL 10: THE VOLCANO' : n === 12 ? 'LEVEL 12: THE TOXIC SWAMP' : 'LEVEL ' + n;
+  banner = B ? 'LEVEL ' + n + ': ' + B.name : n === 10 ? 'LEVEL 10: THE VOLCANO' : n === 12 ? 'LEVEL 12: THE TOXIC SWAMP' : n === 23 ? 'LEVEL 23: THE CORAL COAST' : 'LEVEL ' + n;
   bannerT = 2.4;
   $('menu').classList.add('hidden'); $('win').classList.add('hidden');
   if (document.activeElement) document.activeElement.blur();
@@ -487,7 +505,44 @@ function updateFlower(e, dt) {
   e.x = clamp(e.x, 0, level.width - e.w);
   if (e.y > H + 400) e.dead = true;
 }
+// crab: patrols, then scuttles straight at you, but never off an edge
+function updateCrab(e, dt) {
+  const p = player, dx = (p.x + p.w / 2) - (e.x + e.w / 2);
+  e.flash -= dt; e.stun -= dt; e.anim += dt;
+  if (e.stun > 0) e.vx = approach(e.vx, 0, 700 * dt);
+  else {
+    const chase = Math.abs(dx) < 380 && Math.abs(p.y - e.y) < 160;
+    if (chase && Math.abs(dx) > 8) e.face = Math.sign(dx);
+    e.vx = e.face * (chase ? 200 : 70);
+    const edge = !solidAt(e.face > 0 ? e.x + e.w + 6 : e.x - 6, e.y + e.h + 6, false);
+    if (e.onGround && edge) { e.vx = 0; if (!chase) e.face = -e.face; }
+    else if (!chase && Math.abs(e.x - e.home) > 120) e.face = Math.sign(e.home - e.x);
+  }
+  e.vy = Math.min(e.vy + GRAV * dt, 1100);
+  moveBody(e, dt, false);
+  e.x = clamp(e.x, 0, level.width - e.w);
+  if (e.y > H + 400) e.dead = true;
+}
+function updateFish(e, dt) {
+  e.flash -= dt; e.anim += dt; e.t -= dt;
+  const cx = e.x + e.w / 2, near = Math.abs(player.x - e.x) < 700;
+  if (e.state === 'under') {
+    if (e.t < 0.5 && near && Math.random() < dt * 30) particles.push({ x: cx + Math.random() * 30 - 15, y: GROUND + 34, vx: 0, vy: -50, life: 0.4, max: 0.4, color: '#e8fbff', size: 4 }); // ripples warn you first
+    if (e.t <= 0) { e.state = 'leap'; e.vy = -900; e.face = player.x < e.x ? -1 : 1; if (near) sfx.splash(); }
+    return;
+  }
+  e.vy += GRAV * dt; e.y += e.vy * dt;
+  if (e.y > GROUND + 70 && e.vy > 0) { e.y = GROUND + 70; e.state = 'under'; e.t = 1.1 + Math.random(); if (near) sfx.splash(); }
+}
+function updateBubble(e, dt) {
+  e.anim += dt; e.t -= dt;
+  e.x += e.vx * dt; e.y += (e.vy + Math.sin(e.anim * 4) * 40) * dt;
+  if (e.t <= 0 || e.x < 30 || e.x > 896 || e.y < -40 || e.y > GROUND - 24) { e.dead = true; burst(e.x + 17, e.y + 17, '#d8f6ff', 5, 90); }
+}
 const ENEMY = {
+  crab: { update: updateCrab, draw: drawCrab, color: '#e8553a', down: 'CRAB DOWN!' },
+  fish: { update: updateFish, draw: drawFish, color: '#3f8fd0', down: 'FISH DOWN!' },
+  bubble: { update: updateBubble, draw: drawBubble, color: '#d8f6ff', down: 'POP!' },
   raptor: { update: updateRaptor, draw: drawRaptor, color: '#5aa84a', down: 'RAPTOR DOWN!' },
   ptero: { update: updatePtero, draw: drawPtero, color: '#b0714a', down: 'PTERO DOWN!' },
   flower: { update: updateFlower, draw: drawFlower, color: '#e0489a', down: 'FLOWER DOWN!' },
@@ -498,6 +553,8 @@ function damageEnemy(e, dmg, dir) {
   addText(e.x + e.w / 2, e.y - 6, '-' + dmg, '#ffe066'); sfx.hit();
   burst(e.x + e.w / 2, e.y + e.h / 2, '#fff2c0', 6, 160);
   if (e.type === 'raptor') { e.vx = dir * 280; e.vy = -280; e.stun = 0.35; e.state = 'chase'; }
+  else if (e.type === 'crab') { e.vx = dir * 300; e.vy = -200; e.stun = 0.4; }
+  else if (e.type === 'fish') { e.vy = Math.max(e.vy, 0); }
   else if (e.type === 'flower') { e.vx = dir * 240; e.vy = -260; e.stun = 0.4; }
   else { e.vx = dir * 300; e.vy = -220; e.state = 'climb'; e.t = 0.55; }
   if (e.hp <= 0) {
@@ -595,7 +652,10 @@ function updateRex(r, dt) {
 function bossHit(b, x, y, dmg) {
   b.hp -= dmg; b.flash = 0.12; hitStop = 0.06; shake = Math.max(shake, 4); sfx.hit();
   addText(x, y - 20, '-' + dmg, '#ffe066'); burst(x, y, '#fff2c0', 6, 160);
-  if (b.hp > 0) return;
+  if (b.hp > 0) {
+    if (b.drops !== undefined && b.hp <= b.maxHp - 25 * (b.drops + 1)) { b.drops++; addBerries(level, 0, W, true); berries.push(...level.berries); } // berries at 75, 50 and 25 health
+    return;
+  }
   b.hp = 0; b.state = 'dying'; b.deadT = 0; shake = 24; sfx.roar();
   for (const e of enemies) { e.dead = true; burst(e.x + e.w / 2, e.y + e.h / 2, ENEMY[e.type].color, 14, 240); }
 }
@@ -704,10 +764,97 @@ function updateFlytrap(f, dt) {
 function strikeFlytrap(f, cb, p) {
   const x = p.face > 0 ? cb.x + cb.w : cb.x, root = f.roots.some(r => r.phase !== 'warn' && overlap(cb, rootBox(r)));
   if (root || overlap(cb, baseBox())) {
-    f.lastSwing = p.swingId; bossHit(f, x, p.y + 30, 2);
-    if (f.hp > 0 && f.hp <= f.maxHp - 25 * (f.drops + 1)) { f.drops++; addBerries(level, 0, W, true); berries.push(...level.berries); } // berries at 75, 50 and 25 health
-  }
+    f.lastSwing = p.swingId; bossHit(f, x, p.y + 30, 2); }
   else if (overlap(cb, { x: f.hx - 50, y: f.hy - 42, w: 100, h: 84 })) { f.lastSwing = p.swingId; bossClunk(p, x, 'HIT THE ROOTS!'); }
+}
+
+// ---------- boss: Emperor Sharktooth ----------
+// Faster and more pressuring than the others: he keeps swimming after you and leaves little rest.
+// Two attacks: a bite and charge (3 hearts), and bubbles (1 heart each). He can be hit at any time.
+function makeShark() {
+  return { x: 720, y: 190, vx: 0, vy: 0, face: -1, pitch: -0.6, hp: 100, maxHp: 100, drops: 0, state: 'intro', t: 2.0, open: 0, combo: 0, last: '', runs: 0,
+    ang: Math.PI, locked: false, anim: 0, flash: 0, deadT: 0, lastSwing: -1 };
+}
+// circles along his body: mouth, chest, tail
+function sharkParts(k) {
+  const c = Math.cos(k.pitch) * k.face, s = Math.sin(k.pitch);
+  return [[74, 28], [8, 36], [-62, 26]].map(([d, r]) => ({ x: k.x + c * d, y: k.y + s * d, r }));
+}
+function circleHits(c, b) { return Math.hypot(clamp(c.x, b.x, b.x + b.w) - c.x, clamp(c.y, b.y, b.y + b.h) - c.y) < c.r; }
+function updateShark(k, dt) {
+  const p = player, pcx = p.x + p.w / 2, pcy = p.y + p.h / 2, rage = 1 - k.hp / k.maxHp;
+  k.t -= dt; k.flash -= dt; k.anim += dt;
+  const steer = (tx, ty, max, acc) => {
+    const dx = tx - k.x, dy = ty - k.y, d = Math.hypot(dx, dy) || 1, sp = Math.min(max, d * 3.5);
+    k.vx = approach(k.vx, dx / d * sp, acc * dt); k.vy = approach(k.vy, dy / d * sp, acc * dt);
+  };
+  const facePlayer = () => { if (Math.abs(pcx - k.x) > 20) k.face = Math.sign(pcx - k.x); };
+  let pitch = -0.55, open = 0; // at rest he rears up, as in the drawing
+  switch (k.state) {
+    case 'intro':
+      open = 0.5 + 0.5 * Math.sin(k.anim * 9); steer(700, 200, 200, 600);
+      if (k.t <= 0) { k.state = 'stalk'; k.t = 0.5; sfx.roar(); shake = 10; }
+      break;
+    case 'stalk': {
+      facePlayer();
+      let side = Math.sign(k.x - pcx) || 1;
+      if (pcx + side * 240 < 110 || pcx + side * 240 > 850) side = -side;
+      steer(pcx + side * 240, clamp(pcy - 20, 120, GROUND - 70), 380 + 120 * rage, 1500);
+      if (k.t > 0) break;
+      const spit = k.last !== 'spit' && (k.runs > 1 || Math.random() < 0.4);
+      k.last = spit ? 'spit' : 'charge';
+      if (spit) { k.runs = 0; k.state = 'spit'; k.t = 0.5; }
+      else { k.runs++; k.state = 'aim'; k.t = 0.75 - 0.2 * rage; k.combo = rage > 0.6 ? 2 : 1; k.locked = false; sfx.screech(); }
+      break;
+    }
+    case 'aim': // coil back with his mouth open, then commit just before he goes
+      open = 1;
+      if (!k.locked) { facePlayer(); k.ang = Math.atan2(pcy - k.y, pcx - k.x); }
+      if (k.t < 0.12) k.locked = true;
+      pitch = Math.asin(clamp(Math.sin(k.ang), -1, 1));
+      steer(k.x - Math.cos(k.ang) * 40, k.y - Math.sin(k.ang) * 40, 120, 1500);
+      if (k.t <= 0) { k.state = 'charge'; k.t = 0.62; const sp = 700 + 200 * rage; k.vx = Math.cos(k.ang) * sp; k.vy = Math.sin(k.ang) * sp; sfx.whip(); }
+      break;
+    case 'charge': {
+      pitch = Math.asin(clamp(Math.sin(k.ang), -1, 1));
+      open = 0.55 + 0.45 * Math.sin(k.anim * 40); // snapping
+      if (Math.random() < dt * 40) particles.push({ x: k.x - k.face * 90, y: k.y + Math.random() * 40 - 20, vx: 0, vy: -60, life: 0.6, max: 0.6, color: 'rgba(216,246,255,0.8)', size: 3 + Math.random() * 4 });
+      if (k.y > GROUND - 50 && k.vy > 0) { k.vy = 0; k.ang = k.face > 0 ? 0 : Math.PI; }
+      if (sharkParts(k).slice(0, 2).some(c => circleHits(c, p))) hurtPlayer(k.x, 3);
+      if (k.t <= 0 || k.x <= 105 || k.x >= 855) { k.state = 'turn'; k.t = 1.15 - 0.35 * rage; sfx.chomp(); shake = Math.max(shake, 7); }
+      break;
+    }
+    case 'turn':
+      pitch = 0; k.vx = approach(k.vx, 0, 2600 * dt); k.vy = approach(k.vy, 0, 2600 * dt);
+      if (k.t <= 0) {
+        if (--k.combo > 0) { k.state = 'aim'; k.t = 0.55; k.locked = false; }
+        else { k.state = 'stalk'; k.t = 0.9 - 0.3 * rage; }
+      }
+      break;
+    case 'spit':
+      facePlayer(); open = 1; pitch = -0.15; steer(k.x, k.y, 60, 1500);
+      if (k.t <= 0) {
+        const m = sharkParts(k)[0], a = Math.atan2(pcy - m.y, pcx - m.x), n = rage > 0.5 ? 5 : 4;
+        for (let i = 0; i < n; i++) enemies.push(makeBubble(m.x, m.y, a + (i - (n - 1) / 2) * 0.26));
+        sfx.spit(); k.state = 'stalk'; k.t = 1.0 - 0.3 * rage;
+      }
+      break;
+    case 'dying': // he rolls belly up and floats away in a stream of bubbles
+      open = k.deadT < 0.8 ? 1 : 0.3; pitch = 0;
+      if (k.deadT < 0.8) { shake = Math.max(shake, 6); k.vx = k.vy = 0; }
+      else { k.vx = approach(k.vx, 0, 300 * dt); k.vy = approach(k.vy, -95, 90 * dt); }
+      if (Math.random() < dt * 26) particles.push({ x: k.x + Math.random() * 170 - 85, y: k.y - 20, vx: Math.random() * 30 - 15, vy: -90 - Math.random() * 90, life: 1.3, max: 1.3, color: 'rgba(216,246,255,0.85)', size: 3 + Math.random() * 6 });
+      k.deadT += dt;
+      if (k.deadT > 1.8 && !egg) { egg = { x: clamp(k.x + k.face * 60, 80, 850), y: k.y, w: 28, h: 34, vy: -300 }; addText(egg.x + 14, egg.y - 30, 'THE SHARK TOOTH!', '#ffffff'); }
+      break;
+  }
+  k.pitch = approach(k.pitch, pitch, dt * 7); k.open = approach(k.open, open, dt * 9);
+  k.x = clamp(k.x + k.vx * dt, 100, 860); k.y += k.vy * dt;
+  if (k.state !== 'dying') k.y = clamp(k.y, 90, GROUND - 48);
+}
+function strikeShark(k, cb, p) {
+  const c = sharkParts(k).find(c => circleHits(c, cb));
+  if (c) { k.lastSwing = p.swingId; bossHit(k, c.x, c.y, 2); }
 }
 
 // ---------- update ----------
@@ -732,7 +879,7 @@ function update(dt) {
     // contact damage
     for (const e of enemies) {
       if (e.dead || state !== 'PLAYING') continue;
-      if (overlap({ x: e.x + 7, y: e.y + 5, w: e.w - 14, h: e.h - 8 }, p)) hurtPlayer(e.x + e.w / 2);
+      if (overlap({ x: e.x + 7, y: e.y + 5, w: e.w - 14, h: e.h - 8 }, p)) { if (hurtPlayer(e.x + e.w / 2) && e.type === 'bubble') { e.dead = true; sfx.pop(); } }
     }
     enemies = enemies.filter(e => !e.dead);
     // berries: +2 hearts, left in place if you're already at full health
@@ -850,6 +997,11 @@ function palette(n) {
     const k = (n - 12) / 10; // the swamp gets darker and more poisonous toward the Flytrap
     return { sky: [mix('#2f6470', '#2a1b40', k), mix('#dfe88a', '#8fae3e', k)], far: mix('#7fa08a', '#54606a', k), mid: mix('#4f7a62', '#3a4650', k), near: mix('#234a3a', '#1c2430', k) };
   }
+  if (isCoast(n)) {
+    if (n === 33) return { sky: ['#0c3d66', '#1f86a0'], far: '#1a6a8a', mid: '#155574', near: '#0f3f5c' };
+    const k = (n - 23) / 9; // bright morning to a stormy evening
+    return { sky: [mix('#38b0e0', '#33508a', k), mix('#fff2d0', '#f29a8a', k)], far: mix('#7cc6d0', '#6a7aa0', k), mid: mix('#3fa0b4', '#3f5f8c', k), near: mix('#2a7f80', '#2a4668', k) };
+  }
   if (n === 10) return { sky: ['#2b1630', '#e8693a'], far: '#6a3a48', mid: '#4a2a38', near: '#2e1a24' };
   // levels 1-9: the sky warms toward sunset as you near the volcano
   const k = (n - 1) / 8;
@@ -907,11 +1059,48 @@ function farFlytrap(n) {
     ctx.quadraticCurveTo(x + sway + d * 84 * s, y - 70 * s, x + sway + d * 54 * s, y - 14 * s); ctx.fill();
   }
 }
+function farShark(n) {
+  // a fin circling out at sea, closer every level
+  const s = 0.35 + (n - 23) * 0.11, y = 418 - cam.y * 0.05, t = globalT * 0.25, x = W * 0.6 + Math.sin(t) * 200 - cam.x * 0.03, d = Math.cos(t) > 0 ? 1 : -1;
+  ctx.fillStyle = '#2f4f70'; ctx.beginPath(); ctx.moveTo(x - d * 46 * s, y); ctx.quadraticCurveTo(x - d * 10 * s, y - 70 * s, x - d * 34 * s, y - 104 * s); ctx.quadraticCurveTo(x + d * 40 * s, y - 70 * s, x + d * 48 * s, y); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(x - 70 * s, y); ctx.lineTo(x + 70 * s, y); ctx.stroke();
+}
+function renderCoast(n, pal) {
+  if (n === 33) { // the Emperor's flooded hall
+    for (let i = 0; i < 5; i++) { // light from the surface
+      const x = 60 + i * 200 + Math.sin(globalT * 0.4 + i) * 24; ctx.fillStyle = 'rgba(190,245,255,0.10)';
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + 60, 0); ctx.lineTo(x - 40, H); ctx.lineTo(x - 170, H); ctx.fill();
+    }
+    ctx.fillStyle = pal.far;
+    for (const x of [120, 300, 600, 780]) { ctx.fillRect(x, 130, 56, H); ctx.fillRect(x - 12, 112, 80, 22); }
+    ctx.fillRect(90, 84, 780, 30); ctx.beginPath(); ctx.moveTo(70, 84); ctx.lineTo(W / 2, 14); ctx.lineTo(890, 84); ctx.fill();
+    ctx.fillStyle = pal.near;
+    for (let i = 0; i < 16; i++) { // seaweed
+      const x = 20 + i * 62 + hash(i) * 24, h = 60 + hash(i + 4) * 100, w = Math.sin(globalT * 1.4 + i) * 14;
+      ctx.beginPath(); ctx.moveTo(x - 7, 470); ctx.quadraticCurveTo(x - 16 + w, 470 - h / 2, x + w, 470 - h); ctx.quadraticCurveTo(x + 14 + w, 470 - h / 2, x + 7, 470); ctx.fill();
+    }
+    for (let i = 0; i < 16; i++) { const y = H - (globalT * (30 + hash(i) * 40) + hash(i + 8) * H) % (H + 40); ctx.strokeStyle = 'rgba(216,246,255,0.45)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(hash(i + 3) * W + Math.sin(globalT + i) * 8, y, 3 + hash(i) * 6, 0, 7); ctx.stroke(); }
+    return;
+  }
+  ctx.fillStyle = 'rgba(255,248,210,0.95)'; circle(230 - cam.x * 0.02, 100 - cam.y * 0.05, 42);
+  for (let i = 0; i < 5; i++) {
+    const x = ((i * 290 + globalT * 14 - cam.x * 0.08) % (W + 300) + W + 300) % (W + 300) - 150, y = 70 + hash(i + 2) * 110 - cam.y * 0.08;
+    ctx.fillStyle = 'rgba(255,255,255,0.85)'; circle(x - 30, y, 16); circle(x, y - 11, 24); circle(x + 32, y - 2, 18); ctx.fillRect(x - 30, y, 62, 16);
+  }
+  mountains(0.1, 420, 400, 150, pal.far, 3); // islands
+  farShark(n);
+  for (const [y, c, sp, par] of [[418, pal.mid, 1.2, 0.2], [446, pal.near, 1.8, 0.45]]) { // rolling sea
+    const yy = y - cam.y * par * 0.6; ctx.fillStyle = c; ctx.beginPath(); ctx.moveTo(0, H + 10);
+    for (let x = 0; x <= W; x += 12) ctx.lineTo(x, yy + Math.sin((x + cam.x * par) * 0.03 + globalT * sp) * 6);
+    ctx.lineTo(W, H + 10); ctx.fill();
+  }
+}
 function renderBackground(n) {
   const pal = palette(n);
   const g = ctx.createLinearGradient(0, 0, 0, H);
   g.addColorStop(0, pal.sky[0]); g.addColorStop(1, pal.sky[1]);
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  if (isCoast(n)) { renderCoast(n, pal); return; }
   if (n === 11) {
     // underground cavern: lava falls and stalactites
     for (let i = 0; i < 4; i++) {
@@ -979,6 +1168,9 @@ function drawDecor(d) {
     }
     ctx.beginPath(); ctx.arc(tx - 4 * s, ty + 4 * s, 4.5 * s, 0, 7); fs('#6b4423', 1.2);
     ctx.beginPath(); ctx.arc(tx + 4 * s, ty + 5 * s, 4.5 * s, 0, 7); fs('#6b4423', 1.2);
+  } else if (d.type === 'fern' && isCoast(level.n)) { // coral
+    const col = hash(d.x) < 0.5 ? '#ff7a8a' : '#ffa04a';
+    for (const [dx, dy] of [[-15, -20], [-4, -34], [9, -27], [19, -14]]) limb3(x, y, x + dx * 0.5 * s, y + dy * 0.5 * s, x + dx * s, y + dy * s, col, 6 * s);
   } else if (d.type === 'fern') {
     for (let i = -2; i <= 2; i++) {
       const tipx = x + i * 18 * s, tipy = y - 26 * s + Math.abs(i) * 6 * s;
@@ -1001,19 +1193,25 @@ function drawSolid(s) {
   if (h <= 0) return;
   const n = level.n;
   if (s.kind === 'plat') {
-    const basalt = isHot(n);
+    const basalt = isHot(n), coast = isCoast(n);
     ctx.beginPath(); ctx.roundRect(s.x, s.y, s.w, s.h, 7); fs(basalt ? '#4e3e3c' : '#9a8c78', 2.5);
     ctx.fillStyle = basalt ? '#64504c' : '#b4a68f'; ctx.beginPath(); ctx.roundRect(s.x + 4, s.y + 3, s.w - 8, 4, 2); ctx.fill();
     ctx.strokeStyle = basalt ? '#ff6a2a' : '#6e6252'; ctx.lineWidth = 1.5;
     for (let i = 0; i < 2; i++) { const cx = s.x + 20 + hash(s.x + i) * (s.w - 40); ctx.beginPath(); ctx.moveTo(cx, s.y + 6); ctx.lineTo(cx + 4, s.y + 11); ctx.lineTo(cx + 1, s.y + 16); ctx.stroke(); }
     if (!basalt) {
-      ctx.fillStyle = '#5cb348'; ctx.beginPath(); ctx.roundRect(s.x + 2, s.y - 2, s.w - 4, 6, 3); ctx.fill();
-      ctx.strokeStyle = '#3f8f3a'; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
+      ctx.fillStyle = coast ? '#ffb0a0' : '#5cb348'; ctx.beginPath(); ctx.roundRect(s.x + 2, s.y - 2, s.w - 4, 6, 3); ctx.fill();
+      ctx.strokeStyle = coast ? '#2f8f86' : '#3f8f3a'; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
       for (let i = 0; i < 3; i++) {
         const vx = s.x + 12 + hash(s.x * 2 + i) * (s.w - 24), vl = 10 + hash(s.x + i * 5) * 22;
         ctx.beginPath(); ctx.moveTo(vx, s.y + s.h - 2); ctx.quadraticCurveTo(vx + 4, s.y + s.h + vl / 2, vx, s.y + s.h + vl); ctx.stroke();
       }
     }
+    return;
+  }
+  if (s.kind === 'wall' && isCoast(n)) { // old stone blocks
+    ctx.fillStyle = '#2a6680'; ctx.fillRect(s.x, s.y, s.w, h); ctx.strokeStyle = '#174257'; ctx.lineWidth = 3;
+    for (let y = 0, r = 0; y < H; y += 54, r++) { ctx.beginPath(); ctx.moveTo(s.x, y); ctx.lineTo(s.x + s.w, y); for (let x = s.x + (r % 2) * 40; x < s.x + s.w; x += 80) { ctx.moveTo(x, y); ctx.lineTo(x, y + 54); } ctx.stroke(); }
+    ctx.strokeStyle = OUT; ctx.strokeRect(s.x, s.y, s.w, h);
     return;
   }
   if (s.kind === 'wall' && isSwamp(n)) {
@@ -1043,7 +1241,7 @@ function drawSolid(s) {
     ctx.shadowBlur = 0;
     return;
   }
-  const pal = isSwamp(n) ? ['#93b53a', '#4d4a3c', '#3c3a30', '#25241f'] : n === 11 ? ['#5a2a22', '#2e1612', '#41201a', '#1e0d0a'] : n === 10 ? ['#5b4a44', '#3a2b27', '#4a3631', '#261a17'] : ['#5cb348', '#8a5a32', '#744a28', '#5a3820'];
+  const pal = isCoast(n) ? ['#f4d98c', '#c9995c', '#ab7c46', '#7a5633'] : isSwamp(n) ? ['#93b53a', '#4d4a3c', '#3c3a30', '#25241f'] : n === 11 ? ['#5a2a22', '#2e1612', '#41201a', '#1e0d0a'] : n === 10 ? ['#5b4a44', '#3a2b27', '#4a3631', '#261a17'] : ['#5cb348', '#8a5a32', '#744a28', '#5a3820'];
   const g = ctx.createLinearGradient(0, s.y, 0, s.y + 200);
   g.addColorStop(0, pal[1]); g.addColorStop(1, pal[3]);
   ctx.fillStyle = g; ctx.fillRect(s.x, s.y, s.w, h);
@@ -1064,7 +1262,8 @@ function drawSolid(s) {
   ctx.fillStyle = pal[0]; ctx.fillRect(s.x, s.y, s.w, 12);
   ctx.strokeStyle = OUT; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(s.x, s.y + 12); ctx.lineTo(s.x + s.w, s.y + 12); ctx.stroke();
   if (!isHot(n)) {
-    ctx.fillStyle = isSwamp(n) ? '#bdd95c' : '#7ccc5c'; ctx.fillRect(s.x, s.y, s.w, 4);
+    ctx.fillStyle = isCoast(n) ? '#fff0bc' : isSwamp(n) ? '#bdd95c' : '#7ccc5c'; ctx.fillRect(s.x, s.y, s.w, 4);
+    if (isCoast(n)) return; // sand has no grass
     ctx.fillStyle = pal[0];
     ctx.beginPath(); ctx.moveTo(s.x, s.y + 1);
     for (let x = s.x; x < s.x + s.w; x += 8) { ctx.lineTo(x + 3, s.y - 4 - hash(x) * 5); ctx.lineTo(x + 8, s.y + 1); }
@@ -1438,6 +1637,85 @@ function drawFlytrap(f) {
   ctx.restore();
 }
 
+// ---------- drawing: the coast and the Emperor ----------
+function drawCrab(e) {
+  const fl = e.flash > 0, t = e.anim, m = Math.abs(e.vx) > 20 ? Math.sin(t * 24) : 0, c = fl ? '#fff' : '#e8553a', d = fl ? '#ddd' : '#a8301f';
+  shadow(e.x + e.w / 2, e.y + e.h, 24);
+  ctx.save(); ctx.translate(e.x + e.w / 2, e.y + e.h);
+  for (const s of [-1, 1]) {
+    for (let i = 0; i < 3; i++) limb3(s * (10 + i * 4), -11, s * (22 + i * 4), -14 + m * (i % 2 ? 3 : -3), s * (21 + i * 6), -1, d, 3);
+    limb3(s * 17, -17, s * 28, -24, s * 25, -34 - m * 2, c, 4.5);
+    ctx.beginPath(); ctx.arc(s * 25, -39 - m * 2, 8, -Math.PI / 2 + 0.5, Math.PI * 1.5 - 0.5); ctx.lineTo(s * 25, -37 - m * 2); ctx.closePath(); fs(c, 2);
+  }
+  ctx.beginPath(); ctx.ellipse(0, -15, 22, 13, 0, 0, 7); fs(c, 2.2);
+  ctx.fillStyle = fl ? '#fff' : '#ff8a6a'; ell(-6, -21, 9, 3.5, -0.2);
+  for (const s of [-1, 1]) { limb(s * 7, -25, s * 7, -31, c, 2.5); ctx.beginPath(); ctx.arc(s * 7, -34, 4.2, 0, 7); fs('#fff', 1.5); ctx.fillStyle = '#000'; circle(s * 7 + e.face * 1.4, -34, 1.9); }
+  ctx.strokeStyle = OUT; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(-6, -11); ctx.lineTo(-2, -13); ctx.lineTo(2, -11); ctx.lineTo(6, -13); ctx.stroke();
+  ctx.restore();
+}
+function drawFish(e) {
+  if (e.state === 'under') return;
+  const fl = e.flash > 0, a = clamp(e.vy / 700, -1.2, 1.2), flick = Math.sin(e.anim * 30) * 5;
+  ctx.save(); ctx.translate(e.x + e.w / 2, e.y + e.h / 2); ctx.scale(e.face, 1); ctx.rotate(a);
+  ctx.beginPath(); ctx.moveTo(-14, 0); ctx.lineTo(-30, -11 + flick); ctx.lineTo(-25, 0); ctx.lineTo(-30, 11 + flick); ctx.closePath(); fs(fl ? '#fff' : '#ffb03a', 2);
+  ctx.beginPath(); ctx.moveTo(-4, -10); ctx.lineTo(-10, -21); ctx.lineTo(9, -10); ctx.closePath(); fs(fl ? '#fff' : '#ffb03a', 2);
+  ctx.beginPath(); ctx.ellipse(0, 0, 20, 12, 0, 0, 7); fs(fl ? '#fff' : '#3f8fd0', 2.2);
+  ctx.fillStyle = fl ? '#fff' : '#bfe6ff'; ell(1, 6, 13, 4);
+  ctx.beginPath(); ctx.moveTo(20, 1); ctx.lineTo(8, 3); ctx.lineTo(18, 8); ctx.closePath(); fs('#5a1020', 1.5);
+  ctx.fillStyle = '#fff'; for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.moveTo(10 + i * 3, 3); ctx.lineTo(11.5 + i * 3, 6); ctx.lineTo(13 + i * 3, 2.5); ctx.fill(); }
+  ctx.beginPath(); ctx.arc(9, -4, 3.6, 0, 7); fs('#fff', 1.3); ctx.fillStyle = '#000'; circle(10, -4, 1.7);
+  ctx.restore();
+}
+function drawBubble(e) {
+  const x = e.x + 17, y = e.y + 17, w = Math.sin(e.anim * 7) * 1.4;
+  ctx.beginPath(); ctx.ellipse(x, y, 17 + w, 17 - w, 0, 0, 7); ctx.fillStyle = 'rgba(200,244,255,0.35)'; ctx.fill(); ctx.strokeStyle = '#eafcff'; ctx.lineWidth = 3; ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.95)'; ell(x - 6, y - 7, 5, 3, -0.7); circle(x + 7, y + 7, 1.8);
+}
+function drawShark(k) {
+  const fl = k.flash > 0, dying = k.state === 'dying', fade = dying ? clamp(1 - (k.deadT - 2.4) / 1.8, 0, 1) : 1;
+  if (fade <= 0) return;
+  if (fade < 1) drawFaded(fade, () => drawSharkBody(k, fl)); else drawSharkBody(k, fl);
+}
+function drawSharkBody(k, fl) {
+  const C = c => fl ? '#ffffff' : c, blue = C('#4a7fb0'), dark = C('#2d5580'), white = C('#eef6fa');
+  const fast = k.state === 'charge' ? 26 : 6, wag = Math.sin(k.anim * fast) * (k.state === 'charge' ? 16 : 10), roll = k.state === 'dying' ? clamp((k.deadT - 0.8) / 0.9, 0, 1) : 0;
+  if (!roll) shadow(k.x, GROUND, 70);
+  ctx.save(); ctx.translate(k.x, k.y); ctx.scale(k.face, 1); ctx.rotate(k.pitch); ctx.scale(1, 1 - 2 * roll);
+  if (k.state === 'aim') ctx.translate(Math.random() * 5 - 2.5, 0);
+  // far fin
+  ctx.beginPath(); ctx.moveTo(24, 22); ctx.quadraticCurveTo(12, 54, -14, 66); ctx.quadraticCurveTo(-10, 38, -6, 20); ctx.closePath(); fs(dark, 3);
+  // big tail
+  ctx.beginPath(); ctx.moveTo(-86, -9); ctx.quadraticCurveTo(-112, -28 + wag, -152, -92 + wag); ctx.quadraticCurveTo(-128, -30 + wag, -124, 2 + wag); ctx.quadraticCurveTo(-130, 32 + wag, -148, 62 + wag); ctx.quadraticCurveTo(-112, 34 + wag, -86, 11); ctx.closePath(); fs(blue, 3);
+  // back fin
+  ctx.beginPath(); ctx.moveTo(-34, -36); ctx.quadraticCurveTo(-48, -66, -66, -80); ctx.quadraticCurveTo(-20, -76, 10, -40); ctx.closePath(); fs(blue, 3);
+  // lower jaw swings open under the snout
+  ctx.save(); ctx.translate(40, 12); ctx.rotate(k.open * 0.5);
+  ctx.beginPath(); ctx.moveTo(-4, -4); ctx.lineTo(62, -3); ctx.quadraticCurveTo(50, 16, -4, 26); ctx.closePath(); fs(white, 3);
+  ctx.fillStyle = '#fff'; for (let i = 0; i < 6; i++) { ctx.beginPath(); ctx.moveTo(10 + i * 8, -2); ctx.lineTo(14 + i * 8, -12); ctx.lineTo(18 + i * 8, -2); ctx.closePath(); fs('#fff', 1.4); }
+  ctx.restore();
+  // inside of the mouth
+  if (k.open > 0.08) { ctx.beginPath(); ctx.moveTo(34, 4); ctx.lineTo(94, 6); ctx.lineTo(40 + Math.cos(k.open * 0.5) * 50, 8 + Math.sin(k.open * 0.5) * 50); ctx.closePath(); ctx.fillStyle = '#5a1020'; ctx.fill(); }
+  // body with a long pointed snout
+  ctx.beginPath(); ctx.moveTo(122, 0); ctx.quadraticCurveTo(76, -46, 14, -45); ctx.quadraticCurveTo(-46, -44, -92, -10); ctx.lineTo(-92, 11); ctx.quadraticCurveTo(-50, 38, 4, 40); ctx.quadraticCurveTo(28, 38, 42, 28); ctx.lineTo(36, 8); ctx.closePath(); fs(blue, 3);
+  ctx.beginPath(); ctx.moveTo(-86, 11); ctx.quadraticCurveTo(-48, 10, -10, 16); ctx.quadraticCurveTo(18, 20, 40, 18); ctx.lineTo(41, 27); ctx.quadraticCurveTo(28, 37, 4, 38.5); ctx.quadraticCurveTo(-48, 37, -86, 11); ctx.fillStyle = white; ctx.fill();
+  for (let i = 0; i < 9; i++) { ctx.beginPath(); ctx.moveTo(40 + i * 8, 7.6 - i * 0.7); ctx.lineTo(44 + i * 8, 18 - i * 0.9); ctx.lineTo(48 + i * 8, 7 - i * 0.7); ctx.closePath(); fs('#fff', 1.4); }
+  // gills
+  ctx.strokeStyle = dark; ctx.lineWidth = 3.5; ctx.lineCap = 'round';
+  for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.arc(20 - i * 13, -2, 15, 2.2, 4.0); ctx.stroke(); }
+  // near fin
+  ctx.beginPath(); ctx.moveTo(6, 18); ctx.quadraticCurveTo(-8, 58, -44, 74); ctx.quadraticCurveTo(-38, 40, -28, 16); ctx.closePath(); fs(blue, 3);
+  // eye
+  if (k.state === 'dying') { ctx.strokeStyle = OUT; ctx.lineWidth = 3.5; ctx.beginPath(); ctx.moveTo(43, -26); ctx.lineTo(55, -14); ctx.moveTo(55, -26); ctx.lineTo(43, -14); ctx.stroke(); }
+  else {
+    ctx.beginPath(); ctx.ellipse(50, -18, 9, 8, 0, 0, 7); fs('#fff', 2.2); ctx.fillStyle = '#000'; ell(53, -17, 3.6, 5);
+    ctx.strokeStyle = OUT; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(36, -31); ctx.lineTo(62, -22); ctx.stroke();
+  }
+  // crown
+  ctx.beginPath(); ctx.moveTo(-6, -43); ctx.lineTo(-13, -72); ctx.lineTo(2, -59); ctx.lineTo(9, -80); ctx.lineTo(18, -59); ctx.lineTo(34, -70); ctx.lineTo(29, -41); ctx.quadraticCurveTo(12, -47, -6, -43); ctx.closePath(); fs('#ffcc4d', 3);
+  ctx.beginPath(); ctx.arc(11, -53, 4, 0, 7); fs('#e8283c', 1.5);
+  ctx.restore();
+}
+
 // ---------- drawing: relics ----------
 function drawRelic(i, x, y, s, got) {
   const c = v => got ? v : '#4a3a2c';
@@ -1502,7 +1780,7 @@ function drawHUD() {
   txt('LEVEL ' + level.n, W - 20, 26, 24, '#fff3d6', 'right');
   if (!boss) {
     const count = t => enemies.filter(e => e.type === t).length;
-    txt((isSwamp(level.n) ? 'Flowers ' + count('flower') + '   ' : '') + 'Raptors ' + count('raptor') + '   Pteros ' + count('ptero'), W - 20, 54, 15, '#fff3d6', 'right');
+    txt((isSwamp(level.n) ? 'Flowers ' + count('flower') + '   ' : isCoast(level.n) ? 'Crabs ' + count('crab') + '   ' : '') + 'Raptors ' + count('raptor') + '   Pteros ' + count('ptero'), W - 20, 54, 15, '#fff3d6', 'right');
   } else {
     const bx = 300, bw = 480, by = 16;
     ctx.fillStyle = 'rgba(0,0,0,0.6)'; rr(bx - 4, by - 4, bw + 8, 30, 8); ctx.fill();
@@ -1601,12 +1879,12 @@ function render() {
   for (const d of level.decor) if (d.x > vx0 && d.x < vx1) drawDecor(d);
   if (level.exit) drawExit(level.exit);
   for (const b of berries) if (b.x > vx0 && b.x < vx1) drawBerry(b);
-  if (isSwamp(level.n)) { // poison pools in the pits
-    const y = GROUND + 34;
-    ctx.fillStyle = '#6a2f8a'; ctx.beginPath(); ctx.moveTo(vx0, H + 400);
+  if (level.n > 11) { // poison pools or sea water in the pits
+    const y = GROUND + 34, sea = isCoast(level.n);
+    ctx.fillStyle = sea ? '#2a8fc0' : '#6a2f8a'; ctx.beginPath(); ctx.moveTo(vx0, H + 400);
     for (let x = Math.floor(vx0 / 16) * 16; x < vx1; x += 16) ctx.lineTo(x, y + Math.sin(x * 0.06 + globalT * 2.5) * 4);
     ctx.lineTo(vx1, H + 400); ctx.fill();
-    ctx.fillStyle = '#c77be0';
+    ctx.fillStyle = sea ? '#c8f0ff' : '#c77be0';
     for (let k = Math.floor(vx0 / 38); k < vx1 / 38; k++) { const t = (globalT * 0.6 + hash(k)) % 1; circle(k * 38, y + 26 - t * 24, 2 + t * 4); }
   }
   for (const s of level.solids) if (s.x + s.w > vx0 && s.x < vx1) drawSolid(s);
@@ -1616,7 +1894,7 @@ function render() {
   }
   if (boss) bossAt(level.n).draw(boss);
   for (const e of enemies) { if (e.x > vx0 && e.x < vx1) { ENEMY[e.type].draw(e); drawEnemyHearts(e); } }
-  if (egg && state !== 'VICTORY') level.n === 11 ? drawEgg(egg.x + egg.w / 2, egg.y + egg.h / 2) : drawRelic(1, egg.x + egg.w / 2, egg.y + egg.h / 2, 1, true);
+  if (egg && state !== 'VICTORY') level.n === 11 ? drawEgg(egg.x + egg.w / 2, egg.y + egg.h / 2) : drawRelic(BOSSES.indexOf(bossAt(level.n)), egg.x + egg.w / 2, egg.y + egg.h / 2, 1, true);
   if (state !== 'VICTORY') drawPlayer(player);
   for (const pt of particles) {
     ctx.globalAlpha = Math.max(0, pt.life / pt.max); ctx.fillStyle = pt.color; circle(pt.x, pt.y, pt.size);

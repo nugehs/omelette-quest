@@ -1,6 +1,6 @@
 # Relic Quest
 
-A 2D caveman platformer. Outrun the velociraptors and pterodactyls across 10 levels, climb the volcano, and beat the T-Rex Queen to win her egg. Then cross the toxic swamp and face the Venomous Flytrap.
+A 2D caveman platformer. Outrun the velociraptors and pterodactyls across 10 levels, climb the volcano, and beat the T-Rex Queen to win her egg. Then cross the toxic swamp and face the Venomous Flytrap, and follow the coral coast to Emperor Sharktooth's flooded hall.
 
 **Play:** https://nugehs.github.io/relic-quest/
 
@@ -16,16 +16,17 @@ A 2D caveman platformer. Outrun the velociraptors and pterodactyls across 10 lev
 
 ## Rules
 
-- You have 10 hearts. Raptors, pterodactyls and flower minions each take one when they hit you.
-- Your club does 2 damage; raptors and pterodactyls have 10 hearts each, flower minions have 6.
+- You have 10 hearts. Raptors, pterodactyls, flower minions, crabs and fish each take one when they hit you.
+- Your club does 2 damage; raptors and pterodactyls have 10 hearts each, flower minions and crabs have 6, fish have 2.
 - Berries appear now and then and restore 2 hearts.
 - Each boss guards a relic. There are five to collect.
 - Level 11, T-Rex Queen: dodge her charge (2 hearts) on the platforms so she crashes into the wall, then club her while she is dazed. Her stomp summons pterodactyls.
 - Level 22, Venomous Flytrap: it lunges and chomps, whips with its roots (3 hearts each), and spits flower minions. It has 100 health and only its roots can be hurt.
+- Level 33, Emperor Sharktooth: he bites and charges (3 hearts) and spits bubbles (1 heart each). He has 100 health and can be hit at any time. Your club pops the bubbles.
 
 ## Adding the next boss
 
-The `BOSSES` table in `index.html` has a row for each planned boss. Give a row its `name`, `got`, `sub`, `hint`, `make`, `update`, `strike` and `draw`, then raise `LAST_LEVEL`. Levels 23 and up also need their own theme next to `isSwamp`.
+The `BOSSES` table in `index.html` has a row for each planned boss. Give a row its `name`, `got`, `sub`, `hint`, `make`, `update`, `strike` and `draw`, then raise `LAST_LEVEL`. Levels 34 and up also need their own theme next to `isCoast`.
 
 To play-test, open `index.html?unlock` for every level, or `index.html?level=22` to jump to one.
 
