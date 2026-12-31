@@ -21,7 +21,7 @@ A 2D caveman platformer. Outrun the velociraptors and pterodactyls across 10 lev
 - Berries appear now and then and restore 2 hearts.
 - Each boss guards a relic. There are five to collect.
 - Level 11, T-Rex Queen: dodge her charge (2 hearts) on the platforms so she crashes into the wall, then club her while she is dazed. Her stomp summons pterodactyls.
-- Level 22, Venomous Flytrap: it lunges and chomps, whips with its roots (3 hearts each), and spits flower minions. Only its roots can be hurt, and only while they glow.
+- Level 22, Venomous Flytrap: it lunges and chomps, whips with its roots (3 hearts each), and spits flower minions. It has 100 health and only its roots can be hurt.
 
 ## Adding the next boss
 

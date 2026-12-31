@@ -152,7 +152,7 @@ const BOSSES = [
     hint: 'Dodge her charge on the platforms, then club her while she is dazed!',
     make: () => makeRex(), update: updateRex, strike: strikeRex, draw: drawRex },
   { level: 22, name: 'VENOMOUS FLYTRAP', short: 'Venomous Flytrap', relic: 'Toxic herb', got: 'You got the toxic herb!', sub: 'Careful. Do not put it in the omelette.',
-    hint: 'Only its roots can be hurt. Hit them while they glow!',
+    hint: 'Only its roots can be hurt. Club them!',
     make: () => makeFlytrap(), update: updateFlytrap, strike: strikeFlytrap, draw: drawFlytrap },
   { level: 33, short: 'Emperor Sharktooth', relic: 'Shark tooth' },    // 3 hearts, fast: bite and charge, bubbles (1 heart)
   { level: 44, short: 'Supernova Phoenix', relic: 'Phoenix feather' }, // 4 hearts: star minions, black hole, rainbow beam, swoop and peck
@@ -609,10 +609,10 @@ function strikeRex(r, cb, p) {
 
 // ---------- boss: Venomous Flytrap ----------
 // Rooted in the middle of the arena. Three attacks, picked at random: lunge and chomp, root whip, flower minions.
-// Only the roots can be hurt: the bundle at its base while its head is stuck, or any whipping root once it goes limp.
+// Only the roots can be hurt, at any time: the bundle at its base, or any root that is out of the ground.
 const FX = W / 2, ROOT_LEN = 400;
 function makeFlytrap() {
-  return { hx: FX, hy: 190, hp: 40, maxHp: 40, state: 'intro', t: 2.0, open: 0, tilt: 0, roots: [], last: '', combo: 0, tx: 0, ty: 0,
+  return { hx: FX, hy: 190, hp: 100, maxHp: 100, drops: 0, state: 'intro', t: 2.0, open: 0, tilt: 0, roots: [], last: '', combo: 0, tx: 0, ty: 0,
     anim: 0, flash: 0, deadT: 0, lastSwing: -1 };
 }
 const baseBox = () => ({ x: FX - 75, y: GROUND - 60, w: 150, h: 60 });
@@ -702,13 +702,11 @@ function updateFlytrap(f, dt) {
   }
 }
 function strikeFlytrap(f, cb, p) {
-  const x = p.face > 0 ? cb.x + cb.w : cb.x, limp = f.roots.some(r => (r.phase === 'limp') && overlap(cb, rootBox(r)));
-  const base = overlap(cb, baseBox());
-  if (limp || (base && f.state === 'stuck')) {
+  const x = p.face > 0 ? cb.x + cb.w : cb.x, root = f.roots.some(r => r.phase !== 'warn' && overlap(cb, rootBox(r)));
+  if (root || overlap(cb, baseBox())) {
     f.lastSwing = p.swingId; bossHit(f, x, p.y + 30, 2);
-    if (f.hp <= f.maxHp / 2 && !f.berry) { f.berry = true; addBerries(level, 0, W, true); berries.push(...level.berries); } // help at half way
+    if (f.hp > 0 && f.hp <= f.maxHp - 25 * (f.drops + 1)) { f.drops++; addBerries(level, 0, W, true); berries.push(...level.berries); } // berries at 75, 50 and 25 health
   }
-  else if (base) { f.lastSwing = p.swingId; bossClunk(p, x, 'WAIT FOR THE GLOW!'); }
   else if (overlap(cb, { x: f.hx - 50, y: f.hy - 42, w: 100, h: 84 })) { f.lastSwing = p.swingId; bossClunk(p, x, 'HIT THE ROOTS!'); }
 }
 
@@ -1381,8 +1379,8 @@ function vine(pts, w0, w1, col) {
     for (let i = 1; i < pts.length; i++) { ctx.lineWidth = w0 + (w1 - w0) * i / pts.length + extra; ctx.beginPath(); ctx.moveTo(...pts[i - 1]); ctx.lineTo(...pts[i]); ctx.stroke(); }
   }
 }
-function drawRoot(r, col, glow) {
-  const warn = r.phase === 'warn', hot = r.phase === 'limp' ? glow : col, N = 14, pts = [];
+function drawRoot(r, col) {
+  const warn = r.phase === 'warn', N = 14, pts = [];
   if (warn) {
     const b = rootBox({ ...r, phase: 'strike' });
     ctx.fillStyle = 'rgba(255,70,60,' + (0.16 + 0.12 * Math.sin(globalT * 24)) + ')'; ctx.fillRect(b.x, b.y, b.w, b.h);
@@ -1395,21 +1393,19 @@ function drawRoot(r, col, glow) {
     if (r.kind === 'sweep') pts.push([FX + r.dir * (40 + (ROOT_LEN - 14) * k * out), GROUND - 11 - (limp ? Math.sin(k * 9) * 3 + 3 : Math.abs(Math.sin(k * 7 - r.t * 26)) * 34 * (1 - k * 0.4))]);
     else { const h = (limp ? 118 : 285) * out; pts.push([r.x + Math.sin(k * (limp ? 5 : 8) + r.t * (limp ? 2 : 20)) * 12 * k + (limp ? k * k * 26 : 0), GROUND + 6 - h * k]); }
   }
-  vine(pts, 21, 5, hot);
+  vine(pts, 21, 5, col);
 }
 function drawFlytrap(f) {
   const dry = f.state === 'dying' ? clamp((f.deadT - 0.7) / 2, 0, 1) : 0, fl = f.flash > 0;
   const C = (a, b = '#7a6434') => fl ? '#ffffff' : mix(a, b, dry);
   const green = C('#4fa23a'), dark = C('#2f7030', '#5a4826'), leaf = C('#7cc043', '#8f7a3c'), rootC = C('#8a5a8e', '#5e4a30'), lip = C('#d8367a', '#7e5040');
-  const pulse = 0.5 + 0.5 * Math.sin(globalT * 14), glow = fl ? '#ffffff' : mix('#ffe066', '#ff9a3a', pulse);
-  for (const r of f.roots) drawRoot(r, rootC, glow);
+  for (const r of f.roots) drawRoot(r, rootC);
   shadow(FX, GROUND, 95);
-  // root bundle: glows while the head is stuck
-  const openBase = f.state === 'stuck';
+  // root bundle
   for (let i = 0; i < 7; i++) {
     const a = (i - 3) / 3, pts = [];
     for (let j = 0; j <= 8; j++) { const k = j / 8; pts.push([FX + a * 78 * Math.pow(k, 0.8), GROUND - 52 * (1 - k * k) * (1 - Math.abs(a) * 0.35) - 4 - Math.sin(k * 5 + f.anim * 3 + i) * 3 * k * (1 - dry)]); }
-    vine(pts, 15, 4, openBase ? glow : rootC);
+    vine(pts, 15, 4, rootC);
   }
   // stem
   const sx = FX + (f.hx - FX) * 0.12, sy = Math.min(GROUND - 60, f.hy + (GROUND - f.hy) * 0.35 - (dry ? 130 * (1 - dry * 0.3) : 0) - (f.hy > 300 ? 120 : 0)), stem = [];
@@ -1420,7 +1416,7 @@ function drawFlytrap(f) {
     ctx.beginPath(); ctx.moveTo(lx, ly); ctx.quadraticCurveTo(lx + d * 34, ly + 6, lx + d * 92, ly - 74 + w + dr * 1.8); ctx.quadraticCurveTo(lx + d * 88, ly + 12 + dr, lx, ly + 16); ctx.closePath(); fs(leaf, 3);
     ctx.strokeStyle = dark; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(lx + d * 8, ly + 6); ctx.quadraticCurveTo(lx + d * 52, ly + 2 + dr * 0.8, lx + d * 82, ly - 56 + w + dr * 1.7); ctx.stroke();
   }
-  vine(stem, 25, 17, green);
+  vine(stem, 25, 17, C('#7d35b8', '#6a4f38'));
   // head
   ctx.save(); ctx.translate(f.hx, f.hy); ctx.rotate(f.tilt);
   if (f.state === 'aim') ctx.translate((Math.random() - 0.5) * 5, (Math.random() - 0.5) * 5);
@@ -1432,8 +1428,7 @@ function drawFlytrap(f) {
     // lashes
     for (let i = 0; i < 3; i++) { const y = -10 + i * 17; ctx.beginPath(); ctx.moveTo(d * (RX - 8), y - 5); ctx.quadraticCurveTo(d * (RX + 26), y - 8 + i * 3, d * (RX + 24 - i * 3), y + 24 + i * 5); ctx.quadraticCurveTo(d * (RX + 10), y + 8, d * (RX - 10), y + 7); ctx.closePath(); fs(dark, 2.2); }
   }
-  ctx.beginPath(); ctx.ellipse(0, 6, RX - 7, 20 + o, 0, 0, 7); fs(C('#6e0f3a', '#3e2a22'), 3);
-  ctx.fillStyle = C('#ff7aa8', '#8a5a4a'); ell(0, 14 + o * 0.5, 26, 8 + o * 0.35);
+  ctx.beginPath(); ctx.ellipse(0, 6, RX - 7, 20 + o, 0, 0, 7); fs('#000000', 3);
   const teeth = 8, zig = (y, dir, rev) => { for (let i = 0; i <= teeth * 2; i++) { const k = rev ? teeth * 2 - i : i; ctx.lineTo(-RX + 4 + k * (RX - 4) / teeth, y + (k % 2 ? dir * 11 : 0)); } };
   // lower jaw, then the big upper lid, both with zigzag teeth
   ctx.beginPath(); ctx.moveTo(-RX + 4, 10 + o); zig(10 + o, -1, false); ctx.bezierCurveTo(RX - 6, RY + o, -RX + 6, RY + o, -RX + 4, 10 + o); ctx.closePath(); fs(lip, 3);
@@ -1441,7 +1436,6 @@ function drawFlytrap(f) {
   ctx.fillStyle = C('#8fd457', '#9a8648'); ell(-24, -26 - o, 17, 8, -0.45);
   ctx.fillStyle = dark; for (const [x, y, r] of [[14, -34, 5], [32, -22, 4], [-2, -18, 3.5], [-40, -8, 4]]) circle(x, y - o, r);
   ctx.restore();
-  if (openBase) txt('HIT THE ROOTS!', FX, GROUND - 78 + Math.sin(globalT * 9) * 4, 17, '#ffe066');
 }
 
 // ---------- drawing: relics ----------
