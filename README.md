@@ -2,7 +2,7 @@
 
 A 2D caveman platformer. Outrun the velociraptors and pterodactyls across 10 levels, climb the volcano, and beat the T-Rex Queen to win her egg. Then cross the toxic swamp and face the Venomous Flytrap.
 
-**Play:** https://nugehs.github.io/omelette-quest/
+**Play:** https://nugehs.github.io/relic-quest/
 
 ## Controls
 
