@@ -11,15 +11,16 @@
   canvas{display:block;width:960px;height:540px;background:#000;}
   .overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#fff3d6;text-align:center;background:rgba(20,12,6,.66);}
   .hidden{display:none!important}
-  h1{font-size:60px;margin:0 0 6px;color:#ffcc4d;text-shadow:0 5px 0 #7a3b0c;letter-spacing:3px}
-  .sub{opacity:.9;margin-bottom:20px;font-size:18px;max-width:640px}
+  h1{font-size:54px;margin:0 0 6px;color:#ffcc4d;text-shadow:0 5px 0 #7a3b0c;letter-spacing:3px}
+  .sub{opacity:.9;margin-bottom:12px;font-size:18px;max-width:640px}
   .caught{font-size:40px;color:#ff6b5b;font-weight:bold;margin-bottom:10px;text-shadow:0 4px 0 #4a0f08}
   button{font:inherit;font-size:24px;padding:10px 28px;border-radius:12px;border:3px solid #7a3b0c;background:#ffcc4d;color:#3a1d06;font-weight:bold;cursor:pointer}
   button:hover{background:#ffe08a}
-  .levels{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;margin:18px 0 10px;max-width:700px}
+  .levels{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;margin:14px 0 8px;max-width:680px}
   .levels button{font-size:16px;padding:6px 12px;min-width:46px;border-width:2px}
   .levels button:disabled{opacity:.3;cursor:not-allowed}
   .levels button.cur{outline:3px solid #fff}
+  #shelf{width:720px;height:96px;background:none}
   .help{font-size:15px;opacity:.85;line-height:1.8;margin-top:6px}
   kbd{background:#3a2a1c;border:1px solid #806040;border-radius:4px;padding:1px 7px;font-family:inherit}
   #win{background:transparent;pointer-events:none}
@@ -32,9 +33,10 @@
   <div id="menu" class="overlay">
     <div id="caught" class="caught hidden">You have been caught!</div>
     <h1>OMELETTE QUEST</h1>
-    <div class="sub">Outrun the raptors and pterodactyls, climb the volcano, and take the giant T-Rex's egg.</div>
+    <div class="sub">Outrun the raptors and pterodactyls, climb the volcano, brave the toxic swamp, and win every boss's relic.</div>
     <button id="play">Play</button>
     <div class="levels" id="levels"></div>
+    <canvas id="shelf" width="1440" height="192" role="img" aria-label="The five relics"></canvas>
     <div class="help">
       <kbd>←</kbd><kbd>→</kbd> / <kbd>A</kbd><kbd>D</kbd> move &nbsp; <kbd>Space</kbd> / <kbd>W</kbd> jump &nbsp; <kbd>↓</kbd> drop through &nbsp; <kbd>J</kbd> / <kbd>X</kbd> swing club &nbsp; <kbd>P</kbd> pause<br>
       Press <kbd>Enter</kbd> to play
@@ -47,7 +49,8 @@
 // ---------- setup ----------
 const W = 960, H = 540, GROUND = 460, GRAV = 2200, STEP = 1 / 60, DPR = 2;
 const $ = id => document.getElementById(id);
-const cv = $('c'), ctx = cv.getContext('2d'), stage = $('stage');
+const cv = $('c'), stage = $('stage');
+let ctx = cv.getContext('2d'); // swapped for a moment by onCanvas()
 cv.width = W * DPR; cv.height = H * DPR;
 function fit() { stage.style.transform = 'scale(' + Math.min(innerWidth / W, innerHeight / H) + ')'; }
 addEventListener('resize', fit); fit();
@@ -59,11 +62,14 @@ const hash = k => { const s = Math.sin(k * 127.1 + 311.7) * 43758.5453; return s
 function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
 // ---------- save ----------
-let save = { current: 1, unlocked: 1, won: false };
+let save = { current: 1, unlocked: 1, won: false, relics: [] };
 try { const s = JSON.parse(localStorage.getItem('omeletteQuest')); if (s) save = Object.assign(save, s); } catch (e) {}
+if (save.won && !save.relics[0]) { save.relics[0] = true; save.unlocked = Math.max(save.unlocked, 12); } // saves from before chapter 2
 function persist() { try { localStorage.setItem('omeletteQuest', JSON.stringify(save)); } catch (e) {} }
+const LAST_LEVEL = 22; // raise this when the next boss is built
+const UNLOCK_ALL = new URLSearchParams(location.search).has('unlock'); // for play-testing
 const qLevel = new URLSearchParams(location.search).get('level');
-if (qLevel) { const n = clamp(parseInt(qLevel, 10) || 1, 1, 11); save.current = n; save.unlocked = Math.max(save.unlocked, n); }
+if (qLevel) { const n = clamp(parseInt(qLevel, 10) || 1, 1, LAST_LEVEL); save.current = n; save.unlocked = Math.max(save.unlocked, n); }
 
 // ---------- audio ----------
 let AC = null;
@@ -103,6 +109,10 @@ const sfx = {
   fall: () => tone(600, 1.8, 'triangle', 0.06, 80),
   win: () => arp([523, 659, 784, 1046, 784, 1046, 1318], 140),
   sizzle: () => noise(2.2, 0.08, 5000),
+  chomp: () => { tone(240, 0.09, 'square', 0.08, 70); noise(0.12, 0.2, 1800); },
+  whip: () => { noise(0.16, 0.2, 3200); tone(700, 0.14, 'sawtooth', 0.03, 160); },
+  spit: () => tone(180, 0.18, 'triangle', 0.09, 520),
+  wilt: () => tone(420, 2.2, 'triangle', 0.07, 60),
   berry: () => arp([660, 880, 1175], 70, 'triangle'),
 };
 
@@ -115,7 +125,7 @@ addEventListener('keydown', e => {
   keys[e.code] = true;
   if (e.code === 'Enter' && !e.repeat) {
     if (state === 'MENU') playFromMenu();
-    else if (state === 'VICTORY' && stateT > 3.6) showMenu(false);
+    else if (state === 'VICTORY' && stateT > 3.6) afterWin();
   }
   if ((e.code === 'KeyP' || e.code === 'Escape') && state === 'PLAYING') paused = !paused;
 });
@@ -134,6 +144,25 @@ let level = null, player = null, enemies = [], boss = null, egg = null, berries 
 let particles = [], texts = [];
 let cam = { x: 0, y: 0 }, shake = 0, banner = '', bannerT = 0, sizzled = false, hitStop = 0;
 
+// ---------- chapters ----------
+// One row per boss in the Relic Quest notes. Each chapter is ten levels and a boss.
+// To build the next boss: give its row a make/update/strike/draw, and raise LAST_LEVEL.
+const BOSSES = [
+  { level: 11, name: 'T-REX QUEEN', short: 'T-rex Queen', relic: 'Dino omelette', got: 'You got the egg!', sub: 'You can now make the omelette.',
+    hint: 'Dodge her charge on the platforms, then club her while she is dazed!',
+    make: () => makeRex(), update: updateRex, strike: strikeRex, draw: drawRex },
+  { level: 22, name: 'VENOMOUS FLYTRAP', short: 'Venomous Flytrap', relic: 'Toxic herb', got: 'You got the toxic herb!', sub: 'Careful. Do not put it in the omelette.',
+    hint: 'Only its roots can be hurt. Hit them while they glow!',
+    make: () => makeFlytrap(), update: updateFlytrap, strike: strikeFlytrap, draw: drawFlytrap },
+  { level: 33, short: 'Emperor Sharktooth', relic: 'Shark tooth' },    // 3 hearts, fast: bite and charge, bubbles (1 heart)
+  { level: 44, short: 'Supernova Phoenix', relic: 'Phoenix feather' }, // 4 hearts: star minions, black hole, rainbow beam, swoop and peck
+  { level: 55, short: 'Reptilian Giant', relic: 'Lizard scale' },      // about 4 hearts: crocodiles, acid breath, charge, bite, tail whip, claw swipe
+  { level: 56, short: 'The Chimaera' },                                // 5 hearts: takes every relic first, then lasers, bite and lunge, knights, tail whip, charge
+];
+const bossAt = n => BOSSES.find(b => b.level === n && b.make);
+const isHot = n => n === 10 || n === 11;
+const isSwamp = n => n >= 12 && n <= 22;
+
 // ---------- level building ----------
 function makeRaptor(x, groundY) {
   return { type: 'raptor', x, y: groundY - 46, w: 60, h: 46, vx: 0, vy: 0, hp: 10, maxHp: 10, face: -1, state: 'patrol', home: x,
@@ -143,13 +172,17 @@ function makePtero(x, y) {
   return { type: 'ptero', x, y, w: 58, h: 30, vx: 0, vy: 0, hp: 10, maxHp: 10, face: -1, state: 'idle', t: 1 + Math.random() * 1.5,
     side: Math.random() < 0.5 ? -1 : 1, flash: 0, anim: Math.random() * 6, lastSwing: -1, dead: false, baseY: y };
 }
+function makeFlower(x, y, hp = 6) {
+  return { type: 'flower', x, y, w: 38, h: 46, vx: 0, vy: 0, hp, maxHp: hp, face: -1, state: 'idle', t: 0.4 + Math.random() * 0.5,
+    flash: 0, stun: 0, anim: Math.random() * 6, lastSwing: -1, dead: false, onGround: false };
+}
 function makeRex() {
   return { x: 650, y: GROUND - 200, w: 230, h: 200, vx: 0, face: -1, hp: 100, maxHp: 100, state: 'intro', t: 2.0,
-    flash: 0, hitPlayer: false, lastSwing: -1, anim: 0, deadT: 0 };
+    flash: 0, hitPlayer: false, lastSwing: -1, anim: 0, deadT: 0, turn: 0 };
 }
 
 function buildLevel(n) {
-  const rng = mulberry32(n * 7919 + 13);
+  const rng = mulberry32(n * 7919 + 13), k = n > 11 ? n - 11 : n; // k: how deep into its chapter
   const L = { n, solids: [], enemies: [], decor: [], width: 0, exit: null, crater: null, volcano: null, spawn: { x: 90, y: GROUND - 52 } };
   const grounds = [];
   const addGround = (x, w) => {
@@ -160,21 +193,21 @@ function buildLevel(n) {
       L.decor.push({ x: x + dx, type: r < 0.3 ? 'tree' : r < 0.65 ? 'fern' : r < 0.88 ? 'rock' : 'bones', s: 0.7 + rng() * 0.6 });
     }
   };
-  const len = 2400 + n * 330;
+  const len = 2400 + k * 330;
   addGround(0, 640);
   let x = 640;
   while (x < len) {
-    if (rng() < 0.3 + n * 0.035) x += Math.min(150, 70 + rng() * (40 + n * 6));
+    if (rng() < 0.3 + k * 0.035) x += Math.min(150, 70 + rng() * (40 + k * 6));
     const w = 220 + rng() * 380;
     addGround(x, w);
-    if (rng() < 0.55 + n * 0.02) {
+    if (rng() < 0.55 + k * 0.02) {
       const pw = 90 + rng() * 80;
       L.solids.push({ x: x + rng() * Math.max(10, w - pw), y: 300 + rng() * 50, w: pw, h: 18, oneWay: true, kind: 'plat' });
     }
     x += w;
   }
   let enemyEnd;
-  if (n < 10) {
+  if (n !== 10) {
     x += Math.min(140, 60 + rng() * 60);
     addGround(x, 700);
     L.exit = { x: x + 420 };
@@ -196,12 +229,13 @@ function buildLevel(n) {
     L.volcano = { x0: bx - 160, x1: L.width + 260, peak };
     enemyEnd = bx;
   }
-  const nR = 2 + n, nP = 1 + Math.floor(n * 0.7);
+  const swamp = isSwamp(n), nR = swamp ? 4 + k : 2 + n, nP = swamp ? 1 + Math.floor(k * 0.4) : 1 + Math.floor(n * 0.7);
   const cand = grounds.filter(g => g.x + g.w > 900 && g.x < enemyEnd && g.w > 160);
   for (let i = 0; i < nR && cand.length; i++) {
     const g = cand[Math.floor(rng() * cand.length)];
     const lo = Math.max(g.x + 20, 900), hi = g.x + g.w - 74;
-    L.enemies.push(makeRaptor(lo + rng() * Math.max(0, hi - lo), GROUND));
+    const ex = lo + rng() * Math.max(0, hi - lo);
+    L.enemies.push(swamp && i % 4 !== 3 ? makeFlower(ex, GROUND - 46) : makeRaptor(ex, GROUND)); // swamp: mostly flowers, some raptors
   }
   for (let i = 0; i < nP; i++) L.enemies.push(makePtero(1000 + rng() * Math.max(200, enemyEnd - 1100), 110 + rng() * 90));
   addBerries(L, 500, enemyEnd, false);
@@ -219,17 +253,17 @@ function addBerries(L, minX, maxX, platsOnly) {
   }
 }
 
-function buildBoss() {
+function buildBoss(n) {
   const P = (x, y, w) => ({ x, y, w, h: 18, oneWay: true, kind: 'plat' });
   const L = {
-    n: 11, width: W, fixedCam: true, decor: [], enemies: [], exit: null, crater: null, volcano: null,
-    spawn: { x: 465, y: -140 },
+    n, width: W, fixedCam: true, decor: [], enemies: [], exit: null, crater: null, volcano: null,
+    spawn: { x: n === 11 ? 465 : 150, y: -140 },
     solids: [
+      ...(n === 11 ? [P(150, 360, 110), P(700, 360, 110), P(430, 360, 100), P(40, 245, 150), P(770, 245, 150), P(400, 245, 160)]
+        : [P(130, 360, 130), P(700, 360, 130), P(40, 250, 130), P(790, 250, 130), P(262, 250, 100), P(598, 250, 100)]),
       { x: -200, y: GROUND, w: 1360, h: 300, kind: 'ground' },
       { x: -200, y: -900, w: 240, h: 1700, kind: 'wall' },
       { x: 920, y: -900, w: 240, h: 1700, kind: 'wall' },
-      P(150, 360, 110), P(700, 360, 110), P(430, 360, 100),
-      P(40, 245, 150), P(770, 245, 150), P(400, 245, 160),
     ],
   };
   addBerries(L, 0, W, true);
@@ -243,14 +277,15 @@ function makePlayer(x, y) {
 
 function startLevel(n) {
   save.current = n; save.unlocked = Math.max(save.unlocked, n); persist();
-  level = n === 11 ? buildBoss() : buildLevel(n);
+  const B = bossAt(n);
+  level = B ? buildBoss(n) : buildLevel(n);
   player = makePlayer(level.spawn.x, level.spawn.y);
-  enemies = level.enemies; berries = level.berries; boss = n === 11 ? makeRex() : null; egg = null;
+  enemies = level.enemies; berries = level.berries; boss = B ? B.make() : null; egg = null;
   particles = []; texts = []; sizzled = false; paused = false;
   cam.x = level.fixedCam ? 0 : clamp(player.x - W * 0.42, 0, Math.max(0, level.width - W));
   cam.y = level.fixedCam ? 0 : Math.min(0, player.y - 190);
   state = 'PLAYING'; stateT = 0;
-  banner = n === 11 ? 'LEVEL 11 — THE T-REX' : n === 10 ? 'LEVEL 10 — THE VOLCANO' : 'LEVEL ' + n;
+  banner = B ? 'LEVEL ' + n + ': ' + B.name : n === 10 ? 'LEVEL 10: THE VOLCANO' : n === 12 ? 'LEVEL 12: THE TOXIC SWAMP' : 'LEVEL ' + n;
   bannerT = 2.4;
   $('menu').classList.add('hidden'); $('win').classList.add('hidden');
   if (document.activeElement) document.activeElement.blur();
@@ -260,21 +295,28 @@ function startLevel(n) {
 function showMenu(caught) {
   state = 'MENU'; paused = false;
   $('caught').classList.toggle('hidden', !caught);
-  $('play').textContent = (caught ? 'Try again — Level ' : save.current > 1 ? 'Continue — Level ' : 'Play — Level ') + save.current;
+  $('play').textContent = (caught ? 'Try again: Level ' : save.current > 1 ? 'Continue: Level ' : 'Play: Level ') + save.current;
   const box = $('levels'); box.innerHTML = '';
-  for (let i = 1; i <= 11; i++) {
+  for (let i = 1; i <= LAST_LEVEL; i++) {
     const b = document.createElement('button');
-    b.textContent = i === 11 ? '11 Boss' : i;
-    b.disabled = i > save.unlocked;
+    b.textContent = bossAt(i) ? i + ' Boss' : i;
+    b.disabled = i > save.unlocked && !UNLOCK_ALL;
     if (i === save.current) b.className = 'cur';
     b.onclick = () => { initAudio(); startLevel(i); };
     box.appendChild(b);
   }
+  onCanvas($('shelf'), () => {
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0); ctx.clearRect(0, 0, 720, 96);
+    drawShelf(360, 34, 144, 1.15, true);
+  });
   $('menu').classList.remove('hidden'); $('win').classList.add('hidden');
 }
+// draw onto another canvas with the same helpers
+function onCanvas(c, fn) { const main = ctx; ctx = c.getContext('2d'); fn(); ctx = main; }
+function afterWin() { level.n < LAST_LEVEL ? startLevel(level.n + 1) : showMenu(false); }
 function playFromMenu() { initAudio(); startLevel(save.current); }
 $('play').onclick = playFromMenu;
-$('again').onclick = () => showMenu(false);
+$('again').onclick = afterWin;
 
 // ---------- physics ----------
 function moveBody(b, dt, ignoreOneWay) {
@@ -323,10 +365,12 @@ function addText(x, y, str, color = '#fff') { texts.push({ x, y, str, color, lif
 // ---------- player ----------
 function clubBox(p) { return { x: p.face > 0 ? p.x + p.w - 6 : p.x - 52 + 6, y: p.y - 16, w: 52, h: p.h + 12 }; }
 
-function hurtPlayer(fromX) {
+function hurtPlayer(fromX, dmg = 1) {
   const p = player;
   if (p.invuln > 0 || state !== 'PLAYING') return false;
-  p.hearts--; p.invuln = 1.3; p.stun = 0.25;
+  p.hearts -= dmg; p.invuln = 1.3;
+  if (dmg > 1) addText(p.x + p.w / 2, p.y - 14, '-' + dmg + ' HEARTS', '#ff6b5b');
+  p.stun = 0.25;
   const d = p.x + p.w / 2 < fromX ? -1 : 1;
   p.vx = d * 340; p.vy = -420;
   shake = 9; sfx.hurt(); burst(p.x + p.w / 2, p.y + 20, '#e8283c', 10, 220);
@@ -411,7 +455,7 @@ function updatePtero(e, dt) {
     e.vx = clamp((tx - cx) * 2.5, -270, 270); e.vy = clamp((ty - cy) * 2.5, -230, 230);
     e.face = Math.sign(pcx - cx) || e.face;
     if (e.t <= 0) {
-      const ax = pcx + p.vx * 0.25 - cx, ay = pcy - cy, d = Math.hypot(ax, ay) || 1, sp = 360 + n * 12;
+      const ax = pcx + p.vx * 0.25 - cx, ay = pcy - cy, d = Math.hypot(ax, ay) || 1, sp = 360 + Math.min(n, 12) * 12;
       e.vx = ax / d * sp; e.vy = ay / d * sp; e.state = 'swoop'; e.t = 1.1; e.face = Math.sign(ax) || e.face;
     }
   } else if (e.state === 'swoop') {
@@ -424,16 +468,42 @@ function updatePtero(e, dt) {
   e.x = clamp(e.x, 0, level.width - e.w);
 }
 
+// flower minion: hops at you, but will not hop into a pit
+function updateFlower(e, dt) {
+  const p = player, dx = (p.x + p.w / 2) - (e.x + e.w / 2);
+  e.flash -= dt; e.stun -= dt; e.anim += dt;
+  if (e.onGround) {
+    e.t -= dt;
+    e.vx = approach(e.vx, 0, 1800 * dt);
+    if (Math.abs(dx) > 6) e.face = Math.sign(dx);
+    if (e.t <= 0 && e.stun <= 0 && Math.abs(dx) < 520) {
+      e.t = 0.45 + Math.random() * 0.45; e.vy = -560;
+      const safe = solidAt(e.x + e.w / 2 + e.face * 100, e.y + e.h + 8, false);
+      e.vx = safe ? e.face * 190 : 0;
+    }
+  }
+  e.vy = Math.min(e.vy + GRAV * dt, 1100);
+  moveBody(e, dt, false);
+  e.x = clamp(e.x, 0, level.width - e.w);
+  if (e.y > H + 400) e.dead = true;
+}
+const ENEMY = {
+  raptor: { update: updateRaptor, draw: drawRaptor, color: '#5aa84a', down: 'RAPTOR DOWN!' },
+  ptero: { update: updatePtero, draw: drawPtero, color: '#b0714a', down: 'PTERO DOWN!' },
+  flower: { update: updateFlower, draw: drawFlower, color: '#e0489a', down: 'FLOWER DOWN!' },
+};
+
 function damageEnemy(e, dmg, dir) {
   e.hp -= dmg; e.flash = 0.15; hitStop = 0.05;
   addText(e.x + e.w / 2, e.y - 6, '-' + dmg, '#ffe066'); sfx.hit();
   burst(e.x + e.w / 2, e.y + e.h / 2, '#fff2c0', 6, 160);
   if (e.type === 'raptor') { e.vx = dir * 280; e.vy = -280; e.stun = 0.35; e.state = 'chase'; }
+  else if (e.type === 'flower') { e.vx = dir * 240; e.vy = -260; e.stun = 0.4; }
   else { e.vx = dir * 300; e.vy = -220; e.state = 'climb'; e.t = 0.55; }
   if (e.hp <= 0) {
     e.dead = true; sfx.kill();
-    burst(e.x + e.w / 2, e.y + e.h / 2, e.type === 'raptor' ? '#5aa84a' : '#b0714a', 22, 300);
-    addText(e.x + e.w / 2, e.y - 24, e.type === 'raptor' ? 'RAPTOR DOWN!' : 'PTERO DOWN!', '#9bff7a');
+    burst(e.x + e.w / 2, e.y + e.h / 2, ENEMY[e.type].color, 22, 300);
+    addText(e.x + e.w / 2, e.y - 24, ENEMY[e.type].down, '#9bff7a');
   }
 }
 
@@ -455,7 +525,23 @@ function updateRex(r, dt) {
     case 'idle':
       r.face = pcx < rcx ? -1 : 1;
       r.x += r.face * 70 * dt;
-      if (r.t <= 0) { r.state = 'telegraph'; r.t = 0.45 + 0.75 * frac; sfx.roar(); }
+      if (r.t <= 0) {
+        // every other turn she stomps for pterodactyls, unless some are still flying
+        if (r.turn++ % 2 && !enemies.length) { r.state = 'stomp'; r.t = 0.8; }
+        else { r.state = 'telegraph'; r.t = 0.45 + 0.75 * frac; sfx.roar(); }
+      }
+      break;
+    case 'stomp':
+      if (r.t <= 0) {
+        r.state = 'idle'; r.t = 0.9; shake = 22; sfx.crash(); sfx.screech();
+        for (let i = 0; i < 8; i++) dust(r.x + r.w * i / 7, GROUND, 3);
+        addText(rcx, r.y - 14, 'STOMP!', '#ffe066');
+        for (const side of [-1, 1]) {
+          const e = makePtero(W / 2 + side * 330, -60);
+          e.hp = e.maxHp = 4; e.state = 'hover'; e.side = side; e.t = side < 0 ? 1.6 : 2.5;
+          enemies.push(e);
+        }
+      }
       break;
     case 'telegraph':
       r.face = Math.abs(pcx - rcx) < 40 ? (rcx < W / 2 ? 1 : -1) : Math.sign(pcx - rcx);
@@ -485,7 +571,8 @@ function updateRex(r, dt) {
       break;
     case 'dying':
       r.deadT += dt;
-      if (r.deadT > 1.3 && !egg) {
+      if (r.deadT < 1.3) shake = Math.max(shake, 8); // one last roar, then she slowly fades
+      if (r.deadT > 2.4 && !egg) {
         egg = { x: clamp(rcx - 14, 70, 860), y: r.y - 30, w: 28, h: 34, vy: -500 };
         addText(rcx, r.y - 40, 'THE EGG!', '#fff3d6');
       }
@@ -495,14 +582,134 @@ function updateRex(r, dt) {
   if (!['dazed', 'dying', 'intro'].includes(r.state)) {
     const box = { x: r.x + 22, y: r.y + 20, w: r.w - 44, h: r.h - 20 };
     if (overlap(box, p)) {
-      // only the charge costs a heart; otherwise the T-Rex just shoves you aside
-      if (r.state === 'charge' && !r.hitPlayer) { if (hurtPlayer(rcx)) r.hitPlayer = true; }
+      // only the charge hurts (2 hearts); otherwise she just shoves you aside
+      if (r.state === 'charge' && !r.hitPlayer) { if (hurtPlayer(rcx, 2)) r.hitPlayer = true; }
       else if (r.state !== 'charge') {
         const d = pcx < rcx ? -1 : 1;
         p.x = d < 0 ? box.x - p.w : box.x + box.w; p.vx = d * 200;
       }
     }
   }
+}
+
+function bossHit(b, x, y, dmg) {
+  b.hp -= dmg; b.flash = 0.12; hitStop = 0.06; shake = Math.max(shake, 4); sfx.hit();
+  addText(x, y - 20, '-' + dmg, '#ffe066'); burst(x, y, '#fff2c0', 6, 160);
+  if (b.hp > 0) return;
+  b.hp = 0; b.state = 'dying'; b.deadT = 0; shake = 24; sfx.roar();
+  for (const e of enemies) { e.dead = true; burst(e.x + e.w / 2, e.y + e.h / 2, ENEMY[e.type].color, 14, 240); }
+}
+function bossClunk(p, x, str) { addText(x, p.y - 10, str, '#dddddd'); sfx.clunk(); p.vx = -p.face * 260; }
+function strikeRex(r, cb, p) {
+  if (!overlap(cb, r)) return;
+  r.lastSwing = p.swingId;
+  const x = p.face > 0 ? cb.x + cb.w : cb.x;
+  r.state === 'dazed' ? bossHit(r, x, p.y + 10, 1) : bossClunk(p, x, 'CLUNK!');
+}
+
+// ---------- boss: Venomous Flytrap ----------
+// Rooted in the middle of the arena. Three attacks, picked at random: lunge and chomp, root whip, flower minions.
+// Only the roots can be hurt: the bundle at its base while its head is stuck, or any whipping root once it goes limp.
+const FX = W / 2, ROOT_LEN = 400;
+function makeFlytrap() {
+  return { hx: FX, hy: 190, hp: 40, maxHp: 40, state: 'intro', t: 2.0, open: 0, tilt: 0, roots: [], last: '', combo: 0, tx: 0, ty: 0,
+    anim: 0, flash: 0, deadT: 0, lastSwing: -1 };
+}
+const baseBox = () => ({ x: FX - 75, y: GROUND - 60, w: 150, h: 60 });
+function rootBox(r) {
+  if (r.kind === 'sweep') return { x: r.dir > 0 ? FX + 30 : FX - 30 - ROOT_LEN, y: GROUND - (r.phase === 'strike' ? 54 : 30), w: ROOT_LEN, h: r.phase === 'strike' ? 54 : 30 };
+  const h = r.phase === 'strike' ? 290 : 130;
+  return { x: r.x - 20, y: GROUND - h, w: 40, h };
+}
+function addRoot(p, delay) {
+  const pcx = p.x + p.w / 2, warn = 0.75 + delay;
+  // on the ground it sweeps, so jump to a platform; up on a platform a root bursts up under you, so move
+  if (p.y + p.h > GROUND - 40) return { kind: 'sweep', dir: pcx < FX ? -1 : 1, phase: 'warn', t: warn };
+  return { kind: 'spike', x: clamp(pcx, 70, 890), phase: 'warn', t: warn };
+}
+function updateFlytrap(f, dt) {
+  const p = player, pcx = p.x + p.w / 2, pcy = p.y + p.h / 2, rage = 1 - f.hp / f.maxHp;
+  f.t -= dt; f.flash -= dt; f.anim += dt;
+  const glide = (x, y, k) => { f.hx += (x - f.hx) * Math.min(1, dt * k); f.hy += (y - f.hy) * Math.min(1, dt * k); };
+  const next = { warn: ['strike', 0.3], strike: ['limp', 1.9], limp: ['back', 0.3], back: ['gone', 0] };
+  for (const r of f.roots) {
+    r.t -= dt;
+    if (r.phase === 'warn' && Math.random() < dt * 40) dust(r.kind === 'sweep' ? FX + r.dir * (30 + Math.random() * ROOT_LEN) : r.x, GROUND, 1);
+    if (r.t <= 0) {
+      [r.phase, r.t] = next[r.phase];
+      if (r.phase === 'strike') { sfx.whip(); shake = Math.max(shake, 8); }
+    }
+    if (r.phase === 'strike' && f.state !== 'dying' && overlap(rootBox(r), p)) hurtPlayer(r.kind === 'sweep' ? FX : r.x, 3);
+  }
+  f.roots = f.state === 'dying' ? [] : f.roots.filter(r => r.phase !== 'gone');
+  const calm = f.state === 'idle' || f.state === 'intro' || f.state === 'whip' || f.state === 'spit';
+  if (calm) glide(FX + clamp((pcx - FX) * 0.35, -120, 120), 175 + Math.sin(f.anim * 2.4) * 12, 4);
+  f.tilt = approach(f.tilt, calm ? Math.sin(f.anim * 1.7) * 0.12 : clamp((f.hx - FX) / 500, -0.6, 0.6), dt * 3);
+  f.open = approach(f.open, f.state === 'aim' || f.state === 'lunge' || f.state === 'spit' ? 1 : f.state === 'intro' ? 0.5 + 0.5 * Math.sin(f.anim * 9) : 0, dt * 7);
+  switch (f.state) {
+    case 'intro':
+      if (f.t <= 0) { f.state = 'idle'; f.t = 0.7; sfx.roar(); shake = 10; }
+      break;
+    case 'idle': {
+      if (f.t > 0) break;
+      const flowers = enemies.length;
+      const picks = ['lunge', 'whip', 'spit'].filter(a => a !== f.last && !(a === 'spit' && flowers > 1));
+      const a = f.last = picks[Math.floor(Math.random() * picks.length)];
+      if (a === 'lunge') { f.state = 'aim'; f.t = 0.7 - 0.2 * rage; f.combo = rage > 0.5 ? 2 : 1; f.locked = false; sfx.screech(); }
+      else if (a === 'whip') {
+        f.state = 'whip'; f.t = 1.3; f.roots.push(addRoot(p, 0));
+        if (rage > 0.5) { const r = addRoot(p, 0.35); if (r.kind === 'sweep') r.dir *= -1; else r.x = clamp(r.x + (r.x < FX ? 130 : -130), 70, 890); f.roots.push(r); }
+      } else { f.state = 'spit'; f.t = 0.6; }
+      break;
+    }
+    case 'aim':
+      if (!f.locked) { f.tx = clamp(pcx, 60, 900); f.ty = Math.min(pcy, GROUND - 38); }
+      if (f.t < 0.16) f.locked = true; // it commits just before it goes, so a late dodge works
+      { const d = Math.hypot(f.tx - f.hx, f.ty - f.hy) || 1; glide(clamp(f.hx - (f.tx - f.hx) / d * 60, 330, 630), Math.max(110, f.hy - 40), 3); }
+      if (f.t <= 0) { f.state = 'lunge'; f.t = 0.7; }
+      break;
+    case 'lunge': {
+      const dx = f.tx - f.hx, dy = f.ty - f.hy, d = Math.hypot(dx, dy), step = (1050 + 300 * rage) * dt;
+      if (d <= step || f.t <= 0) {
+        f.hx = f.tx; f.hy = f.ty; f.open = 0; f.state = 'stuck'; f.t = 1.4 - 0.4 * rage; sfx.chomp(); shake = Math.max(shake, 9);
+        burst(f.hx, f.hy + 30, '#b8e04a', 10, 200);
+      } else { f.hx += dx / d * step; f.hy += dy / d * step; }
+      const nx = clamp(f.hx, p.x, p.x + p.w), ny = clamp(f.hy, p.y, p.y + p.h);
+      if (Math.hypot(nx - f.hx, ny - f.hy) < 42) hurtPlayer(f.hx, 3);
+      break;
+    }
+    case 'stuck':
+      if (f.t <= 0) {
+        if (--f.combo > 0) { f.state = 'aim'; f.t = 0.5; f.locked = false; }
+        else { f.state = 'idle'; f.t = 0.7 + 0.5 * (1 - rage); }
+      }
+      break;
+    case 'whip':
+      if (f.t <= 0) { f.state = 'idle'; f.t = 0.9 - 0.4 * rage; }
+      break;
+    case 'spit':
+      if (f.t <= 0) {
+        sfx.spit(); f.state = 'idle'; f.t = 1.1;
+        for (const d of [-1, 1]) { const e = makeFlower(f.hx - 19, f.hy, 4); e.vx = d * (170 + Math.random() * 130); e.vy = -380; e.t = 0.6; enemies.push(e); }
+      }
+      break;
+    case 'dying': // it thrashes, wilts brown, and its head sinks to the floor
+      if (f.deadT < 0.9) { f.hx += Math.sin(f.deadT * 45) * 9; f.open = 1; shake = Math.max(shake, 6); if (f.deadT + dt >= 0.9) sfx.wilt(); }
+      else { glide(FX + 170, GROUND - 34, 1.7); f.tilt = approach(f.tilt, 0.9, dt * 0.6); if (Math.random() < dt * 14) particles.push({ x: f.hx + Math.random() * 80 - 40, y: f.hy - 30, vx: Math.random() * 80 - 40, vy: 30, life: 1.4, max: 1.4, color: '#a8883e', size: 4 }); }
+      f.deadT += dt;
+      if (f.deadT > 2.8 && !egg) { egg = { x: FX - 150, y: GROUND - 200, w: 28, h: 34, vy: -300 }; addText(FX - 136, GROUND - 230, 'THE TOXIC HERB!', '#d6ff8a'); }
+      break;
+  }
+}
+function strikeFlytrap(f, cb, p) {
+  const x = p.face > 0 ? cb.x + cb.w : cb.x, limp = f.roots.some(r => (r.phase === 'limp') && overlap(cb, rootBox(r)));
+  const base = overlap(cb, baseBox());
+  if (limp || (base && f.state === 'stuck')) {
+    f.lastSwing = p.swingId; bossHit(f, x, p.y + 30, 2);
+    if (f.hp <= f.maxHp / 2 && !f.berry) { f.berry = true; addBerries(level, 0, W, true); berries.push(...level.berries); } // help at half way
+  }
+  else if (base) { f.lastSwing = p.swingId; bossClunk(p, x, 'WAIT FOR THE GLOW!'); }
+  else if (overlap(cb, { x: f.hx - 50, y: f.hy - 42, w: 100, h: 84 })) { f.lastSwing = p.swingId; bossClunk(p, x, 'HIT THE ROOTS!'); }
 }
 
 // ---------- update ----------
@@ -514,25 +721,15 @@ function update(dt) {
     stateT += dt;
     const p = player;
     updatePlayer(dt);
-    for (const e of enemies) e.type === 'raptor' ? updateRaptor(e, dt) : updatePtero(e, dt);
-    if (boss) updateRex(boss, dt);
+    for (const e of enemies) ENEMY[e.type].update(e, dt);
+    if (boss) bossAt(level.n).update(boss, dt);
     // club hits
     if (p.swing > 0.07) {
       const cb = clubBox(p);
       for (const e of enemies) {
         if (!e.dead && e.lastSwing !== p.swingId && overlap(cb, e)) { e.lastSwing = p.swingId; damageEnemy(e, 2, p.face); }
       }
-      if (boss && boss.state !== 'dying' && boss.lastSwing !== p.swingId && overlap(cb, boss)) {
-        boss.lastSwing = p.swingId;
-        const hx = p.face > 0 ? cb.x + cb.w : cb.x;
-        if (boss.state === 'dazed') {
-          boss.hp -= 1; boss.flash = 0.12; hitStop = 0.06; shake = Math.max(shake, 4); sfx.hit();
-          addText(hx, p.y - 10, '-1', '#ffe066'); burst(hx, p.y + 10, '#fff2c0', 6, 160);
-          if (boss.hp <= 0) { boss.hp = 0; boss.state = 'dying'; boss.deadT = 0; shake = 24; sfx.roar(); }
-        } else {
-          addText(hx, p.y - 10, 'CLUNK!', '#bbbbbb'); sfx.clunk(); p.vx = -p.face * 260;
-        }
-      }
+      if (boss && boss.state !== 'dying' && boss.lastSwing !== p.swingId) bossAt(level.n).strike(boss, cb, p);
     }
     // contact damage
     for (const e of enemies) {
@@ -556,7 +753,8 @@ function update(dt) {
       if (egg.y + egg.h > GROUND) { egg.y = GROUND - egg.h; egg.vy = egg.vy > 300 ? -egg.vy * 0.35 : 0; }
       if (overlap(egg, p) && state === 'PLAYING') {
         state = 'VICTORY'; stateT = 0; sfx.win();
-        save.current = 1; save.won = true; persist();
+        save.relics[BOSSES.findIndex(b => b.level === level.n)] = true; save.won = true;
+        save.current = Math.min(level.n + 1, LAST_LEVEL); save.unlocked = Math.max(save.unlocked, save.current); persist();
       }
     }
     // level exit / volcano crater
@@ -587,8 +785,11 @@ function update(dt) {
     stateT += dt; if (stateT > 1.8) showMenu(true);
   } else if (state === 'VICTORY') {
     stateT += dt;
-    if (stateT > 1.4 && !sizzled) { sizzled = true; sfx.sizzle(); }
-    if (stateT > 3.6) $('win').classList.remove('hidden');
+    if (level.n === 11 && stateT > 1.4 && !sizzled) { sizzled = true; sfx.sizzle(); }
+    if (stateT > 3.6 && $('win').classList.contains('hidden')) {
+      $('again').textContent = level.n < LAST_LEVEL ? 'On to level ' + (level.n + 1) : 'Back to menu';
+      $('win').classList.remove('hidden');
+    }
   }
   for (const pt of particles) {
     pt.life -= dt; pt.x += pt.vx * dt; pt.y += pt.vy * dt;
@@ -647,6 +848,10 @@ function mix(a, b, k) {
 }
 function palette(n) {
   if (n === 11) return { sky: ['#140404', '#5a1a0c'], far: '#2e0f0b', mid: '#220b08', near: '#180706' };
+  if (isSwamp(n)) {
+    const k = (n - 12) / 10; // the swamp gets darker and more poisonous toward the Flytrap
+    return { sky: [mix('#2f6470', '#2a1b40', k), mix('#dfe88a', '#8fae3e', k)], far: mix('#7fa08a', '#54606a', k), mid: mix('#4f7a62', '#3a4650', k), near: mix('#234a3a', '#1c2430', k) };
+  }
   if (n === 10) return { sky: ['#2b1630', '#e8693a'], far: '#6a3a48', mid: '#4a2a38', near: '#2e1a24' };
   // levels 1-9: the sky warms toward sunset as you near the volcano
   const k = (n - 1) / 8;
@@ -693,6 +898,17 @@ function farVolcano(n) {
     circle(x + Math.sin(t * 4 + i) * 10 * s + t * 50 * s, base - h - t * 170 * s, (10 + t * 34) * s);
   }
 }
+function farFlytrap(n) {
+  // like the volcano, the next boss waits on the horizon and grows every level
+  const s = 0.35 + (n - 11) * 0.09, x = W * 0.72 - cam.x * 0.03, base = 420 - cam.y * 0.05, y = base - 190 * s, sway = Math.sin(globalT) * 8 * s;
+  ctx.fillStyle = ctx.strokeStyle = palette(n).far; ctx.lineCap = 'round'; ctx.lineWidth = 18 * s;
+  ctx.beginPath(); ctx.moveTo(x, base + 20); ctx.quadraticCurveTo(x + 26 * s, base - 90 * s, x + sway, y); ctx.stroke();
+  ell(x + sway, y, 62 * s, 48 * s);
+  for (const d of [-1, 1]) {
+    ctx.beginPath(); ctx.moveTo(x + sway + d * 30 * s, y - 34 * s); ctx.quadraticCurveTo(x + sway + d * 60 * s, y - 60 * s, x + sway + d * 50 * s, y - 100 * s);
+    ctx.quadraticCurveTo(x + sway + d * 84 * s, y - 70 * s, x + sway + d * 54 * s, y - 14 * s); ctx.fill();
+  }
+}
 function renderBackground(n) {
   const pal = palette(n);
   const g = ctx.createLinearGradient(0, 0, 0, H);
@@ -726,17 +942,25 @@ function renderBackground(n) {
       circle(x - 30, y, 18); circle(x, y - 12, 26); circle(x + 32, y - 2, 20); ctx.fillRect(x - 30, y, 62, 18);
       ctx.fillStyle = 'rgba(190,200,230,0.5)'; ctx.fillRect(x - 36, y + 12, 74, 6);
     }
+  } else if (isSwamp(n)) {
+    ctx.fillStyle = 'rgba(236,255,170,0.22)'; circle(210 - cam.x * 0.02, 110 - cam.y * 0.05, 74);
+    ctx.fillStyle = 'rgba(244,255,206,0.9)'; circle(210 - cam.x * 0.02, 110 - cam.y * 0.05, 40);
+    if (n < 22) farFlytrap(n);
   } else {
     ctx.fillStyle = 'rgba(255,120,40,0.25)'; circle(700, 380 - cam.y * 0.05, 260);
   }
   mountains(0.12, 260, 380, 200, pal.far, 1);
   mountains(0.3, 170, 430, 120, pal.mid, 7);
   jungle(0.55, pal.near, 450);
+  if (isSwamp(n)) for (let i = 0; i < 14; i++) { // drifting spores
+    const x = ((i * 97 + globalT * (8 + hash(i) * 14) - cam.x * 0.4) % W + W) % W, y = 120 + hash(i + 5) * 320 + Math.sin(globalT + i) * 14;
+    ctx.fillStyle = 'rgba(214,255,120,' + (0.35 + 0.25 * Math.sin(globalT * 2 + i)) + ')'; circle(x, y, 2 + hash(i + 2) * 2.5);
+  }
 }
 
 // ---------- world drawing ----------
 function drawDecor(d) {
-  const x = d.x, y = GROUND, s = d.s, dead = level.n >= 10;
+  const x = d.x, y = GROUND, s = d.s, dead = isHot(level.n);
   if (d.type === 'tree') {
     const th = 96 * s;
     for (let i = 0; i < 6; i++) {
@@ -779,7 +1003,7 @@ function drawSolid(s) {
   if (h <= 0) return;
   const n = level.n;
   if (s.kind === 'plat') {
-    const basalt = n >= 10;
+    const basalt = isHot(n);
     ctx.beginPath(); ctx.roundRect(s.x, s.y, s.w, s.h, 7); fs(basalt ? '#4e3e3c' : '#9a8c78', 2.5);
     ctx.fillStyle = basalt ? '#64504c' : '#b4a68f'; ctx.beginPath(); ctx.roundRect(s.x + 4, s.y + 3, s.w - 8, 4, 2); ctx.fill();
     ctx.strokeStyle = basalt ? '#ff6a2a' : '#6e6252'; ctx.lineWidth = 1.5;
@@ -792,6 +1016,17 @@ function drawSolid(s) {
         ctx.beginPath(); ctx.moveTo(vx, s.y + s.h - 2); ctx.quadraticCurveTo(vx + 4, s.y + s.h + vl / 2, vx, s.y + s.h + vl); ctx.stroke();
       }
     }
+    return;
+  }
+  if (s.kind === 'wall' && isSwamp(n)) {
+    ctx.fillStyle = '#23302a'; ctx.fillRect(s.x, s.y, s.w, h);
+    ctx.strokeStyle = '#3f5a3c'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+    for (let i = 0; i < 9; i++) {
+      const x = s.x + 14 + i * 27; ctx.beginPath(); ctx.moveTo(x, -20);
+      for (let y = 0; y < H; y += 30) ctx.lineTo(x + Math.sin(y * 0.03 + i * 2) * 9, y);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = OUT; ctx.lineWidth = 3; ctx.strokeRect(s.x, s.y, s.w, h);
     return;
   }
   if (s.kind === 'rock' || s.kind === 'wall') {
@@ -810,7 +1045,7 @@ function drawSolid(s) {
     ctx.shadowBlur = 0;
     return;
   }
-  const pal = n === 11 ? ['#5a2a22', '#2e1612', '#41201a', '#1e0d0a'] : n === 10 ? ['#5b4a44', '#3a2b27', '#4a3631', '#261a17'] : ['#5cb348', '#8a5a32', '#744a28', '#5a3820'];
+  const pal = isSwamp(n) ? ['#93b53a', '#4d4a3c', '#3c3a30', '#25241f'] : n === 11 ? ['#5a2a22', '#2e1612', '#41201a', '#1e0d0a'] : n === 10 ? ['#5b4a44', '#3a2b27', '#4a3631', '#261a17'] : ['#5cb348', '#8a5a32', '#744a28', '#5a3820'];
   const g = ctx.createLinearGradient(0, s.y, 0, s.y + 200);
   g.addColorStop(0, pal[1]); g.addColorStop(1, pal[3]);
   ctx.fillStyle = g; ctx.fillRect(s.x, s.y, s.w, h);
@@ -822,7 +1057,7 @@ function drawSolid(s) {
   }
   for (let x = s.x + 18; x < s.x + s.w - 10; x += 41) {
     const yy = s.y + 26 + hash(x) * 90;
-    ctx.beginPath(); ctx.ellipse(x, yy, 5 + hash(x + 1) * 4, 3.5, 0, 0, 7); fs(n <= 9 ? '#a39484' : '#5a4844', 1.2);
+    ctx.beginPath(); ctx.ellipse(x, yy, 5 + hash(x + 1) * 4, 3.5, 0, 0, 7); fs(!isHot(n) ? '#a39484' : '#5a4844', 1.2);
   }
   const edgeL = !solidAt(s.x - 2, s.y + 6, true), edgeR = !solidAt(s.x + s.w + 2, s.y + 6, true);
   ctx.strokeStyle = OUT; ctx.lineWidth = 2.5;
@@ -830,9 +1065,9 @@ function drawSolid(s) {
   if (edgeR) { ctx.beginPath(); ctx.moveTo(s.x + s.w, s.y); ctx.lineTo(s.x + s.w, s.y + h); ctx.stroke(); }
   ctx.fillStyle = pal[0]; ctx.fillRect(s.x, s.y, s.w, 12);
   ctx.strokeStyle = OUT; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(s.x, s.y + 12); ctx.lineTo(s.x + s.w, s.y + 12); ctx.stroke();
-  if (n <= 9) {
-    ctx.fillStyle = '#7ccc5c'; ctx.fillRect(s.x, s.y, s.w, 4);
-    ctx.fillStyle = '#5cb348';
+  if (!isHot(n)) {
+    ctx.fillStyle = isSwamp(n) ? '#bdd95c' : '#7ccc5c'; ctx.fillRect(s.x, s.y, s.w, 4);
+    ctx.fillStyle = pal[0];
     ctx.beginPath(); ctx.moveTo(s.x, s.y + 1);
     for (let x = s.x; x < s.x + s.w; x += 8) { ctx.lineTo(x + 3, s.y - 4 - hash(x) * 5); ctx.lineTo(x + 8, s.y + 1); }
     ctx.closePath(); ctx.fill();
@@ -1024,12 +1259,32 @@ function drawEnemyHearts(e) {
   }
 }
 
+// draw through a spare canvas, so a see-through character fades as one piece
+const layer = document.createElement('canvas'); layer.width = cv.width; layer.height = cv.height;
+function drawFaded(alpha, fn) {
+  const m = ctx.getTransform();
+  onCanvas(layer, () => { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, layer.width, layer.height); ctx.setTransform(m); fn(); });
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = alpha; ctx.drawImage(layer, 0, 0); ctx.restore();
+}
 function drawRex(r) {
+  const fade = r.state === 'dying' ? clamp(1 - (r.deadT - 1.3) / 2.4, 0, 1) : 1;
+  if (fade === 1) drawRexBody(r); else if (fade > 0) drawFaded(fade, () => drawRexBody(r));
+  if (r.state === 'dying' && r.deadT < 1.3) {
+    ctx.lineCap = 'round'; ctx.lineWidth = 5;
+    for (let i = 0; i < 3; i++) {
+      const k = (r.deadT * 1.6 + i / 3) % 1, a = r.face > 0 ? 0 : Math.PI;
+      ctx.strokeStyle = 'rgba(255,240,200,' + (1 - k) * 0.8 + ')';
+      ctx.beginPath(); ctx.arc(r.x + r.w / 2 + r.face * 130, r.y + 25, 20 + k * 130, a - 0.6, a + 0.6); ctx.stroke();
+    }
+  }
+}
+function drawRexBody(r) {
   const fl = r.flash > 0;
   if (r.state !== 'dying') shadow(r.x + r.w / 2, r.y + r.h, 130);
   ctx.save();
   ctx.translate(r.x + r.w / 2, r.y + r.h); ctx.scale(r.face, 1);
-  if (r.state === 'dying') ctx.rotate(-Math.min(1, r.deadT) * 1.45);
+  if (r.state === 'dying') ctx.rotate(-0.12 * Math.min(1, r.deadT * 4));
+  if (r.state === 'stomp') { const k = r.t > 0.12 ? Math.min(1, (0.8 - r.t) * 2.5) : r.t / 0.12; ctx.translate(-10 * k, -26 * k); ctx.rotate(-0.14 * k); }
   if (r.state === 'telegraph') ctx.translate((Math.random() - 0.5) * 5, 0);
   const body = fl ? '#fff' : '#5a8a3c', dark = fl ? '#ddd' : '#3a5f28', belly = fl ? '#fff' : '#e0d29c', spot = fl ? '#eee' : '#4a7432';
   const moving = ['charge', 'idle', 'recover'].includes(r.state), walk = moving ? Math.sin(r.anim * (r.state === 'charge' ? 14 : 6)) : 0;
@@ -1058,7 +1313,7 @@ function drawRex(r) {
   leg(26, walk, body);
   limb3(62, -112, 80, -100, 88, -106, body, 7);
   // head
-  const jaw = r.state === 'telegraph' || r.state === 'intro' ? 0.4 + 0.15 * Math.sin(globalT * 30) : r.state === 'charge' ? 0.18 : r.state === 'dazed' ? 0.3 : 0.06;
+  const jaw = r.state === 'dying' ? 0.6 + 0.08 * Math.sin(globalT * 40) : r.state === 'stomp' ? 0.35 : r.state === 'telegraph' || r.state === 'intro' ? 0.4 + 0.15 * Math.sin(globalT * 30) : r.state === 'charge' ? 0.18 : r.state === 'dazed' ? 0.3 : 0.06;
   ctx.save(); ctx.translate(38, -172); ctx.scale(1.32, 1.32);
   ctx.save(); ctx.translate(6, 14); ctx.rotate(jaw);
   ctx.fillStyle = '#7a1e18'; ctx.beginPath(); ctx.roundRect(2, -6, 56, 10, 4); ctx.fill();
@@ -1067,9 +1322,12 @@ function drawRex(r) {
   ctx.restore();
   ctx.beginPath(); ctx.moveTo(-4, 16); ctx.lineTo(-2, -16); ctx.quadraticCurveTo(4, -28, 24, -26); ctx.quadraticCurveTo(34, -34, 46, -24);
   ctx.lineTo(70, -18); ctx.quadraticCurveTo(80, -14, 78, 2); ctx.lineTo(76, 16); ctx.closePath(); fs(body, 3);
+  // the Queen's crown, on the back of her head as in the drawing
+  ctx.beginPath(); ctx.moveTo(-3, -18); ctx.lineTo(-10, -44); ctx.lineTo(3, -33); ctx.lineTo(9, -52); ctx.lineTo(16, -34); ctx.lineTo(29, -45); ctx.lineTo(25, -24); ctx.quadraticCurveTo(10, -27, -3, -18); ctx.closePath(); fs('#ffcc4d', 2.5);
+  ctx.beginPath(); ctx.arc(10, -31, 3.4, 0, 7); fs('#e8283c', 1.5);
   for (let i = 0; i < 8; i++) { ctx.beginPath(); ctx.moveTo(12 + i * 7.5, 16); ctx.lineTo(15.5 + i * 7.5, 24); ctx.lineTo(19 + i * 7.5, 16); ctx.closePath(); fs('#fff', 1); }
   ctx.fillStyle = OUT; ell(70, -9, 3, 2);
-  if (r.state === 'dazed' || r.state === 'dying') {
+  if (r.state === 'dazed') {
     ctx.strokeStyle = OUT; ctx.lineWidth = 3.5;
     ctx.beginPath(); ctx.moveTo(30, -18); ctx.lineTo(42, -6); ctx.moveTo(42, -18); ctx.lineTo(30, -6); ctx.stroke();
   } else {
@@ -1091,6 +1349,133 @@ function drawRex(r) {
       const ly = r.y + 30 + i * 32, lx = r.face > 0 ? r.x - 10 : r.x + r.w + 10, len = 40 + hash(i + Math.floor(globalT * 20)) * 70;
       ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(lx - r.face * len, ly); ctx.stroke();
     }
+  }
+}
+
+// ---------- drawing: flowers and the Flytrap ----------
+function drawFlower(e) {
+  const cx = e.x + e.w / 2, by = e.y + e.h, fl = e.flash > 0, t = e.anim;
+  if (e.onGround) shadow(cx, by, 18);
+  ctx.save(); ctx.translate(cx, by);
+  const st = e.onGround ? 1 - 0.06 * Math.sin(t * 8) : clamp(1 - e.vy / 2600, 0.85, 1.2);
+  ctx.scale(e.face / st, st);
+  const vine = fl ? '#fff' : '#3f9a3c', leaf = fl ? '#fff' : '#6cc24a', petal = fl ? '#fff' : '#e0489a', petal2 = fl ? '#eee' : '#f47ab8';
+  // curly vine body and root feet
+  limb3(0, -20, -5, -9, -11, -2, vine, 4); limb3(0, -20, 5, -9, 11, -2, vine, 4);
+  ctx.lineCap = 'round';
+  for (const [c, w] of [[OUT, 7], [vine, 4]]) { ctx.strokeStyle = c; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(0, -18); ctx.quadraticCurveTo(-20, -8, -23, -20); ctx.quadraticCurveTo(-23, -28, -16, -25); ctx.stroke(); }
+  for (const d of [-1, 1]) { ctx.beginPath(); ctx.moveTo(d * 2, -19); ctx.quadraticCurveTo(d * 12, -30, d * 20, -20 + Math.sin(t * 7) * 3); ctx.quadraticCurveTo(d * 10, -13, d * 2, -19); fs(leaf, 1.6); }
+  for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4 + Math.sin(t * 3) * 0.12; ctx.beginPath(); ctx.ellipse(Math.cos(a) * 12, -34 + Math.sin(a) * 12, 8, 5.4, a, 0, 7); fs(i % 2 ? petal : petal2, 1.6); }
+  ctx.beginPath(); ctx.arc(0, -34, 10, 0, 7); fs(fl ? '#fff' : '#ffd34d', 2);
+  ctx.fillStyle = '#1d120b'; ell(-1, -36, 1.7, 2.4); ell(5, -36, 1.7, 2.4);
+  ctx.strokeStyle = OUT; ctx.lineWidth = 1.8;
+  ctx.beginPath(); ctx.moveTo(-5, -41); ctx.lineTo(0, -39); ctx.moveTo(9, -41); ctx.lineTo(4, -39); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-3, -30); for (let i = 1; i < 6; i++) ctx.lineTo(-3 + i * 2, -30 + (i % 2 ? 2.4 : 0)); ctx.stroke();
+  ctx.restore();
+}
+// a tapering tentacle through a list of points
+function vine(pts, w0, w1, col) {
+  ctx.lineCap = 'round';
+  for (const [c, extra] of [[OUT, 5], [col, 0]]) {
+    ctx.strokeStyle = c;
+    for (let i = 1; i < pts.length; i++) { ctx.lineWidth = w0 + (w1 - w0) * i / pts.length + extra; ctx.beginPath(); ctx.moveTo(...pts[i - 1]); ctx.lineTo(...pts[i]); ctx.stroke(); }
+  }
+}
+function drawRoot(r, col, glow) {
+  const warn = r.phase === 'warn', hot = r.phase === 'limp' ? glow : col, N = 14, pts = [];
+  if (warn) {
+    const b = rootBox({ ...r, phase: 'strike' });
+    ctx.fillStyle = 'rgba(255,70,60,' + (0.16 + 0.12 * Math.sin(globalT * 24)) + ')'; ctx.fillRect(b.x, b.y, b.w, b.h);
+    ctx.fillStyle = 'rgba(255,220,120,0.9)'; ctx.fillRect(b.x, GROUND - 3, b.w, 3);
+    return;
+  }
+  const out = r.phase === 'strike' ? Math.min(1, (0.3 - r.t) * 9) : r.phase === 'back' ? r.t / 0.3 : 1, limp = r.phase !== 'strike';
+  for (let i = 0; i <= N; i++) {
+    const k = i / N;
+    if (r.kind === 'sweep') pts.push([FX + r.dir * (40 + (ROOT_LEN - 14) * k * out), GROUND - 11 - (limp ? Math.sin(k * 9) * 3 + 3 : Math.abs(Math.sin(k * 7 - r.t * 26)) * 34 * (1 - k * 0.4))]);
+    else { const h = (limp ? 118 : 285) * out; pts.push([r.x + Math.sin(k * (limp ? 5 : 8) + r.t * (limp ? 2 : 20)) * 12 * k + (limp ? k * k * 26 : 0), GROUND + 6 - h * k]); }
+  }
+  vine(pts, 21, 5, hot);
+}
+function drawFlytrap(f) {
+  const dry = f.state === 'dying' ? clamp((f.deadT - 0.7) / 2, 0, 1) : 0, fl = f.flash > 0;
+  const C = (a, b = '#7a6434') => fl ? '#ffffff' : mix(a, b, dry);
+  const green = C('#4fa23a'), dark = C('#2f7030', '#5a4826'), leaf = C('#7cc043', '#8f7a3c'), rootC = C('#8a5a8e', '#5e4a30'), lip = C('#d8367a', '#7e5040');
+  const pulse = 0.5 + 0.5 * Math.sin(globalT * 14), glow = fl ? '#ffffff' : mix('#ffe066', '#ff9a3a', pulse);
+  for (const r of f.roots) drawRoot(r, rootC, glow);
+  shadow(FX, GROUND, 95);
+  // root bundle: glows while the head is stuck
+  const openBase = f.state === 'stuck';
+  for (let i = 0; i < 7; i++) {
+    const a = (i - 3) / 3, pts = [];
+    for (let j = 0; j <= 8; j++) { const k = j / 8; pts.push([FX + a * 78 * Math.pow(k, 0.8), GROUND - 52 * (1 - k * k) * (1 - Math.abs(a) * 0.35) - 4 - Math.sin(k * 5 + f.anim * 3 + i) * 3 * k * (1 - dry)]); }
+    vine(pts, 15, 4, openBase ? glow : rootC);
+  }
+  // stem
+  const sx = FX + (f.hx - FX) * 0.12, sy = Math.min(GROUND - 60, f.hy + (GROUND - f.hy) * 0.35 - (dry ? 130 * (1 - dry * 0.3) : 0) - (f.hy > 300 ? 120 : 0)), stem = [];
+  for (let i = 0; i <= 18; i++) { const k = i / 18, q = 1 - k; stem.push([q * q * FX + 2 * q * k * sx + k * k * f.hx, q * q * (GROUND - 40) + 2 * q * k * sy + k * k * f.hy]); }
+  // leaf arms
+  for (const d of [-1, 1]) {
+    const [lx, ly] = stem[4], w = Math.sin(f.anim * 2 + d) * 6, dr = dry * 60;
+    ctx.beginPath(); ctx.moveTo(lx, ly); ctx.quadraticCurveTo(lx + d * 34, ly + 6, lx + d * 92, ly - 74 + w + dr * 1.8); ctx.quadraticCurveTo(lx + d * 88, ly + 12 + dr, lx, ly + 16); ctx.closePath(); fs(leaf, 3);
+    ctx.strokeStyle = dark; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(lx + d * 8, ly + 6); ctx.quadraticCurveTo(lx + d * 52, ly + 2 + dr * 0.8, lx + d * 82, ly - 56 + w + dr * 1.7); ctx.stroke();
+  }
+  vine(stem, 25, 17, green);
+  // head
+  ctx.save(); ctx.translate(f.hx, f.hy); ctx.rotate(f.tilt);
+  if (f.state === 'aim') ctx.translate((Math.random() - 0.5) * 5, (Math.random() - 0.5) * 5);
+  const o = 3 + f.open * 21, RX = 64, RY = 46;
+  for (const d of [-1, 1]) {
+    // horn leaves
+    ctx.beginPath(); ctx.moveTo(d * 30, -34 - o * 0.6); ctx.bezierCurveTo(d * 62, -58, d * 36, -86, d * 66, -100 + dry * 50);
+    ctx.bezierCurveTo(d * 92, -92 + dry * 50, d * 76, -48, d * 52, -22 - o * 0.4); ctx.closePath(); fs(leaf, 3);
+    // lashes
+    for (let i = 0; i < 3; i++) { const y = -10 + i * 17; ctx.beginPath(); ctx.moveTo(d * (RX - 8), y - 5); ctx.quadraticCurveTo(d * (RX + 26), y - 8 + i * 3, d * (RX + 24 - i * 3), y + 24 + i * 5); ctx.quadraticCurveTo(d * (RX + 10), y + 8, d * (RX - 10), y + 7); ctx.closePath(); fs(dark, 2.2); }
+  }
+  ctx.beginPath(); ctx.ellipse(0, 6, RX - 7, 20 + o, 0, 0, 7); fs(C('#6e0f3a', '#3e2a22'), 3);
+  ctx.fillStyle = C('#ff7aa8', '#8a5a4a'); ell(0, 14 + o * 0.5, 26, 8 + o * 0.35);
+  const teeth = 8, zig = (y, dir, rev) => { for (let i = 0; i <= teeth * 2; i++) { const k = rev ? teeth * 2 - i : i; ctx.lineTo(-RX + 4 + k * (RX - 4) / teeth, y + (k % 2 ? dir * 11 : 0)); } };
+  // lower jaw, then the big upper lid, both with zigzag teeth
+  ctx.beginPath(); ctx.moveTo(-RX + 4, 10 + o); zig(10 + o, -1, false); ctx.bezierCurveTo(RX - 6, RY + o, -RX + 6, RY + o, -RX + 4, 10 + o); ctx.closePath(); fs(lip, 3);
+  ctx.beginPath(); ctx.moveTo(-RX, 8 - o); ctx.bezierCurveTo(-RX - 2, -RY * 1.42 - o, RX + 2, -RY * 1.42 - o, RX, 8 - o); zig(8 - o, 1, true); ctx.closePath(); fs(green, 3);
+  ctx.fillStyle = C('#8fd457', '#9a8648'); ell(-24, -26 - o, 17, 8, -0.45);
+  ctx.fillStyle = dark; for (const [x, y, r] of [[14, -34, 5], [32, -22, 4], [-2, -18, 3.5], [-40, -8, 4]]) circle(x, y - o, r);
+  ctx.restore();
+  if (openBase) txt('HIT THE ROOTS!', FX, GROUND - 78 + Math.sin(globalT * 9) * 4, 17, '#ffe066');
+}
+
+// ---------- drawing: relics ----------
+function drawRelic(i, x, y, s, got) {
+  const c = v => got ? v : '#4a3a2c';
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s); ctx.lineJoin = 'round';
+  if (got) { ctx.fillStyle = 'rgba(255,230,140,' + (0.2 + 0.1 * Math.sin(globalT * 4 + i)) + ')'; circle(0, 0, 27); }
+  if (i === 0) { // dino omelette
+    ctx.beginPath(); ctx.moveTo(-24, 0); ctx.bezierCurveTo(-26, -14, -12, -12, -5, -15); ctx.bezierCurveTo(6, -18, 12, -10, 20, -9); ctx.bezierCurveTo(28, -4, 24, 8, 16, 10); ctx.bezierCurveTo(6, 12, 2, 17, -8, 13); ctx.bezierCurveTo(-14, 10, -23, 12, -24, 0); fs(c('#fffbe8'));
+    ctx.beginPath(); ctx.ellipse(1, -1, 9, 6.5, 0, 0, 7); fs(c('#ffc21a'));
+  } else if (i === 1) { // toxic herb
+    ctx.beginPath(); ctx.moveTo(-15, -22); ctx.bezierCurveTo(6, -20, 0, -4, 12, -3); ctx.bezierCurveTo(26, 1, 20, 18, 3, 23); ctx.bezierCurveTo(8, 12, -2, 10, -8, 3); ctx.bezierCurveTo(-14, -5, -9, -13, -15, -22); fs(c('#8fd43a'));
+    ctx.beginPath(); ctx.moveTo(-8, 3); ctx.bezierCurveTo(-22, 2, -23, 14, -17, 21); ctx.bezierCurveTo(-13, 14, -3, 18, 3, 23); ctx.bezierCurveTo(8, 12, -2, 10, -8, 3); fs(c('#4f9a34'));
+    ctx.beginPath(); ctx.moveTo(-10, -15); ctx.bezierCurveTo(-3, 0, 13, 2, 6, 19); ctx.strokeStyle = c('#6a2f8a'); ctx.lineWidth = 2.4; ctx.stroke();
+    ctx.fillStyle = c('#a94fd0'); circle(14, 5, 2.4); circle(1, -6, 1.8); circle(-13, 11, 2);
+  } else if (i === 2) { // shark tooth
+    ctx.beginPath(); ctx.moveTo(-12, -20); ctx.quadraticCurveTo(0, -13, 12, -22); ctx.quadraticCurveTo(14, 2, 6, 23); ctx.quadraticCurveTo(-8, 4, -12, -20); fs(c('#eef4f6'));
+  } else if (i === 3) { // phoenix feather
+    ctx.beginPath(); ctx.moveTo(0, -20); ctx.lineTo(9, -14); ctx.lineTo(8, -8); ctx.quadraticCurveTo(20, 6, 10, 19); ctx.quadraticCurveTo(0, 26, -10, 18); ctx.quadraticCurveTo(-18, 4, -8, -8); ctx.lineTo(-10, -14); ctx.closePath(); fs(c('#ff7a2a'));
+    ctx.strokeStyle = c('#ffe066'); ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(2, -26); ctx.quadraticCurveTo(-3, 0, 0, 16); ctx.stroke();
+  } else { // lizard scale
+    ctx.beginPath(); ctx.moveTo(-19, -13); ctx.quadraticCurveTo(0, -24, 19, -13); ctx.quadraticCurveTo(18, 10, 0, 22); ctx.quadraticCurveTo(-18, 10, -19, -13); fs(c('#3fae8a'));
+    ctx.strokeStyle = c('#1f6a58'); ctx.lineWidth = 2.2;
+    for (const [sx, sy] of [[-7, -9], [7, -9], [0, 1]]) { ctx.beginPath(); ctx.arc(sx, sy, 6, 0.2, Math.PI - 0.2); ctx.stroke(); }
+  }
+  ctx.restore();
+}
+function drawShelf(cx, y, gap, s, labels) {
+  for (let i = 0; i < 5; i++) {
+    const x = cx + (i - 2) * gap, got = !!save.relics[i];
+    drawRelic(i, x, y, s, got);
+    if (!labels) continue;
+    txt(BOSSES[i].relic, x, y + 40, 14, got ? '#ffcc4d' : '#d8c4a4');
+    txt(BOSSES[i].make ? 'Level ' + BOSSES[i].level : 'Not built yet', x, y + 56, 12, '#d8c4a4');
   }
 }
 
@@ -1119,16 +1504,17 @@ function drawHUD() {
     ctx.fillStyle = i < player.hearts ? '#e8283c' : 'rgba(0,0,0,0.35)'; ctx.fill();
     ctx.lineWidth = 2; ctx.strokeStyle = '#3a0a0a'; ctx.stroke();
   }
+  BOSSES.forEach((b, i) => { if (save.relics[i]) drawRelic(i, 26 + i * 32, 62, 0.5, true); });
   txt('LEVEL ' + level.n, W - 20, 26, 24, '#fff3d6', 'right');
   if (!boss) {
-    const r = enemies.filter(e => e.type === 'raptor').length, pt = enemies.length - r;
-    txt('Raptors ' + r + '   Pteros ' + pt, W - 20, 54, 15, '#fff3d6', 'right');
+    const count = t => enemies.filter(e => e.type === t).length;
+    txt((isSwamp(level.n) ? 'Flowers ' + count('flower') + '   ' : '') + 'Raptors ' + count('raptor') + '   Pteros ' + count('ptero'), W - 20, 54, 15, '#fff3d6', 'right');
   } else {
     const bx = 300, bw = 480, by = 16;
     ctx.fillStyle = 'rgba(0,0,0,0.6)'; rr(bx - 4, by - 4, bw + 8, 30, 8); ctx.fill();
     ctx.fillStyle = '#5a0d0d'; rr(bx, by, bw, 22, 6); ctx.fill();
     ctx.fillStyle = boss.flash > 0 ? '#ffffff' : '#e33b1c'; rr(bx, by, Math.max(0, bw * boss.hp / boss.maxHp), 22, 6); ctx.fill();
-    txt('T-REX  ' + boss.hp + ' / 100', bx + bw / 2, by + 11, 15, '#fff3d6');
+    txt(bossAt(level.n).name + '  ' + boss.hp + ' / ' + boss.maxHp, bx + bw / 2, by + 11, 15, '#fff3d6');
   }
 }
 function renderFalling() {
@@ -1152,8 +1538,17 @@ function renderFalling() {
 function drawVictory() {
   const t = stateT, px = W / 2, py = 370;
   ctx.fillStyle = 'rgba(10,4,2,0.72)'; ctx.fillRect(0, 0, W, H);
-  txt('You got the egg!', W / 2, 100, 56, '#ffd34d');
-  if (t > 0.8) { ctx.globalAlpha = Math.min(1, (t - 0.8) * 2); txt('You can now make the omelette.', W / 2, 160, 30, '#fff3d6'); ctx.globalAlpha = 1; }
+  const B = bossAt(level.n);
+  txt(B.got, W / 2, 100, 56, '#ffd34d');
+  if (t > 0.8) { ctx.globalAlpha = Math.min(1, (t - 0.8) * 2); txt(B.sub, W / 2, 160, 30, '#fff3d6'); ctx.globalAlpha = 1; }
+  if (level.n !== 11) {
+    const k = Math.min(1, t / 0.9), i = BOSSES.indexOf(B);
+    for (let j = 0; j < 12; j++) { const a = j * Math.PI / 6 + globalT * 0.3; ctx.fillStyle = 'rgba(200,255,110,0.13)'; ctx.beginPath(); ctx.moveTo(px, 280); ctx.lineTo(px + Math.cos(a) * 190 * k, 280 + Math.sin(a) * 190 * k * 0.6); ctx.lineTo(px + Math.cos(a + 0.22) * 190 * k, 280 + Math.sin(a + 0.22) * 190 * k * 0.6); ctx.fill(); }
+    drawRelic(i, px, 280 + Math.sin(globalT * 2) * 6, 2.6 * (1 + 0.3 * Math.sin(k * Math.PI)) * k, true);
+    if (t > 1.4) drawShelf(px, 420, 110, 1, false);
+    if (t > 3.6) txt(i + 1 + ' of 5 relics. ' + (BOSSES[i + 1].make ? 'Next: ' : 'Not built yet: ') + BOSSES[i + 1].short, px, 462, 18, '#ffcc4d');
+    return;
+  }
   for (let i = 0; i < 9; i++) {
     const fx = px - 80 + i * 20, fh = 18 + Math.sin(globalT * 20 + i * 2) * 6;
     ctx.fillStyle = i % 2 ? '#ff8a2a' : '#ffcc4d';
@@ -1184,7 +1579,7 @@ function drawVictory() {
       ctx.beginPath(); ctx.moveTo(sx, sy); ctx.quadraticCurveTo(sx + 12, sy - 15, sx, sy - 30); ctx.stroke();
     }
   }
-  if (t > 3.6) txt('THE END', W / 2, 482, 48, '#ffcc4d');
+  if (t > 3.6) txt('1 of 5 relics. Next: the toxic swamp', W / 2, 482, 26, '#ffcc4d');
 }
 
 function renderMenuBg() {
@@ -1212,14 +1607,22 @@ function render() {
   for (const d of level.decor) if (d.x > vx0 && d.x < vx1) drawDecor(d);
   if (level.exit) drawExit(level.exit);
   for (const b of berries) if (b.x > vx0 && b.x < vx1) drawBerry(b);
+  if (isSwamp(level.n)) { // poison pools in the pits
+    const y = GROUND + 34;
+    ctx.fillStyle = '#6a2f8a'; ctx.beginPath(); ctx.moveTo(vx0, H + 400);
+    for (let x = Math.floor(vx0 / 16) * 16; x < vx1; x += 16) ctx.lineTo(x, y + Math.sin(x * 0.06 + globalT * 2.5) * 4);
+    ctx.lineTo(vx1, H + 400); ctx.fill();
+    ctx.fillStyle = '#c77be0';
+    for (let k = Math.floor(vx0 / 38); k < vx1 / 38; k++) { const t = (globalT * 0.6 + hash(k)) % 1; circle(k * 38, y + 26 - t * 24, 2 + t * 4); }
+  }
   for (const s of level.solids) if (s.x + s.w > vx0 && s.x < vx1) drawSolid(s);
   if (level.n === 1) {
     txt('← → move   ·   Space jump   ·   J swing your club', 330, 330, 18, '#fff3d6');
     txt('Raptors and pterodactyls take 5 club hits', 330, 358, 16, '#fff3d6');
   }
-  if (boss) drawRex(boss);
-  for (const e of enemies) { if (e.x > vx0 && e.x < vx1) { e.type === 'raptor' ? drawRaptor(e) : drawPtero(e); drawEnemyHearts(e); } }
-  if (egg && state !== 'VICTORY') drawEgg(egg.x + egg.w / 2, egg.y + egg.h / 2);
+  if (boss) bossAt(level.n).draw(boss);
+  for (const e of enemies) { if (e.x > vx0 && e.x < vx1) { ENEMY[e.type].draw(e); drawEnemyHearts(e); } }
+  if (egg && state !== 'VICTORY') level.n === 11 ? drawEgg(egg.x + egg.w / 2, egg.y + egg.h / 2) : drawRelic(1, egg.x + egg.w / 2, egg.y + egg.h / 2, 1, true);
   if (state !== 'VICTORY') drawPlayer(player);
   for (const pt of particles) {
     ctx.globalAlpha = Math.max(0, pt.life / pt.max); ctx.fillStyle = pt.color; circle(pt.x, pt.y, pt.size);
@@ -1236,7 +1639,7 @@ function render() {
   if (bannerT > 0 && state === 'PLAYING') {
     ctx.globalAlpha = Math.min(1, bannerT); txt(banner, W / 2, 150, 46, '#ffcc4d'); ctx.globalAlpha = 1;
   }
-  if (boss && boss.state === 'intro') txt('Dodge its charge on the platforms, then club its head while it is dazed!', W / 2, 205, 18, '#fff3d6');
+  if (boss && boss.state === 'intro') txt(bossAt(level.n).hint, W / 2, 205, 18, '#fff3d6');
   if (paused) { ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(0, 0, W, H); txt('PAUSED', W / 2, H / 2, 56, '#fff3d6'); txt('Press P to resume', W / 2, H / 2 + 50, 20, '#fff3d6'); }
   if (state === 'LEVEL_CLEAR') { ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(0, 0, W, H); txt('LEVEL ' + level.n + ' CLEAR!', W / 2, H / 2 - 20, 56, '#9bff7a'); }
   if (state === 'CAUGHT_ANIM') {
