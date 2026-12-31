@@ -24,7 +24,7 @@ A 2D caveman platformer. Outrun the velociraptors and pterodactyls across 10 lev
 - Each boss guards a relic. There are five to collect.
 - Level 11, T-Rex Queen: dodge her charge (2 hearts) on the platforms so she crashes into the wall, then club her while she is dazed. Her stomp summons pterodactyls.
 - Level 22, Venomous Flytrap: it lunges and chomps, whips with its roots (3 hearts each), and spits flower minions. It has 100 health and only its roots can be hurt.
-- Level 33, Emperor Sharktooth: he bites and charges (3 hearts) and spits bubbles (1 heart each). He has 100 health and can be hit at any time. Your club pops the bubbles.
+- Level 33, Emperor Sharktooth: he bites and charges (3 hearts) and spits bubbles (1 heart each). Your club cannot hurt him. Swing at a bubble or block it to send it back: each one that lands takes 5 of his 100 health.
 
 ## Adding the next boss
 
