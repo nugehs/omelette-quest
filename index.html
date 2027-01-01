@@ -2,7 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>Relic Quest</title>
 <style>
   html,body{margin:0;height:100%;background:#140d08;overflow:hidden;font-family:"Trebuchet MS",system-ui,sans-serif;}
@@ -25,6 +27,45 @@
   kbd{background:#3a2a1c;border:1px solid #806040;border-radius:4px;padding:1px 7px;font-family:inherit}
   #win{background:transparent;pointer-events:none}
   #win button{position:absolute;right:24px;bottom:22px;pointer-events:auto}
+  /* phones and tablets: html.touch while fingers are in use, html.small when the picture is shrunk, html.tall when there is room under it */
+  #pad,.touchonly{display:none}
+  .touch body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;overscroll-behavior:none;touch-action:none}
+  .touch button{touch-action:manipulation}
+  .touch .keyhelp{display:none}
+  .touch .touchonly{display:block}
+  #full{margin-top:14px;font-size:18px}
+  .tall #wrap{align-items:flex-start;padding-top:env(safe-area-inset-top)}
+  .tall #stage{transform-origin:top center}
+  .small .overlay{padding:12px calc(14px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left))}
+  .small #menu{justify-content:flex-start;overflow-y:auto;touch-action:pan-y;padding-top:calc(12px + env(safe-area-inset-top))}
+  .small #menu>*{flex:none}
+  .small #menu>:first-child{margin-top:auto}
+  .small #menu>:last-child{margin-bottom:auto}
+  .small h1{font-size:38px}
+  .small .sub{font-size:15px}
+  .small .caught{font-size:28px}
+  .small .levels button{min-width:52px;min-height:44px}
+  .small #shelf{width:min(100%,540px);height:auto}
+  .small #win button{right:calc(18px + env(safe-area-inset-right));bottom:calc(18px + env(safe-area-inset-bottom));font-size:20px}
+  .touch #pad.on{display:block}
+  #pad{--b:clamp(52px,min(18.5vw,21vh),88px);--l:calc(14px + env(safe-area-inset-left));--r:calc(14px + env(safe-area-inset-right));--d:calc(14px + env(safe-area-inset-bottom));position:fixed;inset:0;touch-action:none}
+  .tall #pad{--d:calc(44px + env(safe-area-inset-bottom))}
+  #pad .k{position:absolute;box-sizing:border-box;width:var(--b);height:var(--b);border-radius:50%;border:3px solid rgba(255,243,214,.6);background:rgba(40,24,12,.2);color:#fff3d6;font-weight:bold;font-size:calc(var(--b)*.2);display:flex;align-items:center;justify-content:center;pointer-events:none}
+  #pad .k.down{background:rgba(255,204,77,.8);color:#3a1d06}
+  #pad svg{width:46%;fill:currentColor}
+  #kL{left:var(--l);bottom:var(--d)}
+  #kR{left:calc(var(--l) + var(--b) + 10px);bottom:var(--d)}
+  #pad #kD{width:calc(var(--b)*.74);height:calc(var(--b)*.74);left:calc(var(--l) + var(--b)*.63 + 5px);bottom:calc(var(--d) + var(--b) + 2px)}
+  #pad #kJ{width:calc(var(--b)*1.12);height:calc(var(--b)*1.12);right:var(--r);bottom:var(--d)}
+  #kS{right:calc(var(--r) + var(--b)*1.12 + 10px);bottom:var(--d)}
+  #kB{right:calc(var(--r) + var(--b)*.06);bottom:calc(var(--d) + var(--b)*1.12 + 10px)}
+  #pauseBtn{position:absolute;top:calc(8px + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right));width:46px;height:46px;padding:0;border-width:2px;font-size:17px;opacity:.8}
+  .tall #pauseBtn{top:calc(100vw*.5625 + 12px + env(safe-area-inset-top))}
+  #turn{position:absolute;left:14px;right:70px;top:calc(100vw*.5625 + 25px + env(safe-area-inset-top));color:#fff3d6;opacity:.65;font-size:14px;display:none}
+  .tall #turn{display:block}
+  #pauseBox{position:absolute;inset:0;display:none;flex-direction:column;gap:16px;align-items:center;justify-content:center;background:rgba(20,12,6,.75);color:#fff3d6;font-size:38px;font-weight:bold}
+  #pad.paused #pauseBox{display:flex}
+  #pad.paused>:not(#pauseBox){display:none}
 </style>
 </head>
 <body>
@@ -37,13 +78,27 @@
     <button id="play">Play</button>
     <div class="levels" id="levels"></div>
     <canvas id="shelf" width="1440" height="192" role="img" aria-label="The five relics"></canvas>
-    <div class="help">
+    <button id="full" class="touchonly">Full screen</button>
+    <div class="help touchonly">Use the buttons on screen. Turn sideways for a bigger picture.</div>
+    <div class="help keyhelp">
       <kbd>←</kbd><kbd>→</kbd> / <kbd>A</kbd><kbd>D</kbd> move &nbsp; <kbd>Space</kbd> / <kbd>W</kbd> jump &nbsp; <kbd>↓</kbd> drop through &nbsp; <kbd>J</kbd> / <kbd>X</kbd> swing club &nbsp; <kbd>B</kbd> block &nbsp; <kbd>P</kbd> pause<br>
       Press <kbd>Enter</kbd> to play
     </div>
   </div>
   <div id="win" class="overlay hidden"><button id="again">Back to menu</button></div>
-</div></div>
+</div>
+<div id="pad" aria-label="Touch controls">
+  <div class="k" id="kL" data-k="ArrowLeft"><svg viewBox="0 0 10 10"><path d="M8 0v10L0 5z"/></svg></div>
+  <div class="k" id="kR" data-k="ArrowRight"><svg viewBox="0 0 10 10"><path d="M2 0v10l8-5z"/></svg></div>
+  <div class="k" id="kD" data-k="ArrowDown"><svg viewBox="0 0 10 10"><path d="M0 2h10l-5 8z"/></svg></div>
+  <div class="k" id="kJ" data-k="Space">JUMP</div>
+  <div class="k" id="kS" data-k="KeyJ">SWING</div>
+  <div class="k" id="kB" data-k="KeyB">BLOCK</div>
+  <div id="turn">Turn sideways for a bigger picture</div>
+  <button id="pauseBtn" aria-label="Pause">II</button>
+  <div id="pauseBox">Paused<button id="resume">Resume</button><button id="quit">Menu</button></div>
+</div>
+</div>
 <script>
 'use strict';
 // ---------- setup ----------
@@ -52,7 +107,18 @@ const $ = id => document.getElementById(id);
 const cv = $('c'), stage = $('stage');
 let ctx = cv.getContext('2d'); // swapped for a moment by onCanvas()
 cv.width = W * DPR; cv.height = H * DPR;
-function fit() { stage.style.transform = 'scale(' + Math.min(innerWidth / W, innerHeight / H) + ')'; }
+const root = document.documentElement;
+let touch = matchMedia('(hover: none) and (pointer: coarse)').matches; // show touch controls; follows whichever was used last
+function fit() {
+  const s = Math.min(innerWidth / W, innerHeight / H), small = touch && s < 0.85;
+  stage.style.transform = 'scale(' + s + ')';
+  root.classList.toggle('touch', touch); root.classList.toggle('small', small);
+  root.classList.toggle('tall', touch && innerHeight - H * s > 180);
+  // when the picture is shrunk, the menus use the whole screen at full size instead of shrinking with it
+  const home = small ? $('wrap') : stage;
+  if ($('menu').parentNode !== home) home.append($('menu'), $('win'));
+}
+function setTouch(on) { if (touch !== on) { touch = on; fit(); } }
 addEventListener('resize', fit); fit();
 
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
@@ -76,7 +142,7 @@ if (qLevel) { const n = clamp(parseInt(qLevel, 10) || 1, 1, LAST_LEVEL); save.cu
 let AC = null;
 function initAudio() {
   if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
-  if (AC && AC.state === 'suspended') AC.resume();
+  if (AC && AC.state !== 'running') AC.resume(); // iPhones also use 'interrupted'
 }
 function tone(f, d, type = 'square', v = 0.06, f2) {
   if (!AC) return;
@@ -124,7 +190,7 @@ const sfx = {
 // ---------- input ----------
 const keys = {}; let pressed = {};
 addEventListener('keydown', e => {
-  initAudio();
+  initAudio(); setTouch(false);
   if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'Enter'].includes(e.code)) e.preventDefault();
   if (!keys[e.code]) pressed[e.code] = true;
   keys[e.code] = true;
@@ -136,6 +202,41 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+
+// touch controls press the same keys as the keyboard
+const pad = $('pad'), padKeys = [...pad.querySelectorAll('.k')];
+function padTouch(e) {
+  if (e.target !== pad) return; // the pause buttons look after themselves
+  e.preventDefault(); // no zoom, scroll, selection or long-press menu
+  if (e.type === 'touchend') initAudio(); // phones only allow sound from a finished tap
+  const down = new Set();
+  for (const t of e.targetTouches) {
+    let best = null, bd = 26; // near misses count, and a thumb can slide from one button to the next
+    for (const b of padKeys) {
+      const r = b.getBoundingClientRect(), d = Math.hypot(t.clientX - (r.left + r.width / 2), t.clientY - (r.top + r.height / 2)) - r.width / 2;
+      if (r.width && d < bd) { bd = d; best = b; }
+    }
+    if (best) down.add(best);
+  }
+  for (const b of padKeys) {
+    const on = down.has(b), k = b.dataset.k;
+    if (on === b.classList.contains('down')) continue;
+    b.classList.toggle('down', on); keys[k] = on; if (on) pressed[k] = true;
+  }
+}
+for (const t of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) pad.addEventListener(t, padTouch, { passive: false });
+addEventListener('touchstart', () => setTouch(true), { passive: true });
+addEventListener('gesturestart', e => e.preventDefault()); // pinch zoom on iPhones
+addEventListener('contextmenu', e => { if (touch) e.preventDefault(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && touch && state === 'PLAYING') paused = true; });
+$('pauseBtn').addEventListener('pointerdown', () => { if (state === 'PLAYING') paused = true; }); // works while another finger is down
+$('resume').onclick = () => { initAudio(); paused = false; };
+$('quit').onclick = () => showMenu(false);
+$('full').onclick = () => root.requestFullscreen().then(() => screen.orientation.lock('landscape')).catch(() => {});
+if (!document.fullscreenEnabled) $('full').remove(); // iPhones do not offer it
+function showPad() {
+  pad.classList.toggle('on', touch && state !== 'MENU' && state !== 'VICTORY'); pad.classList.toggle('paused', paused);
+}
 const kLeft = () => keys.ArrowLeft || keys.KeyA;
 const kRight = () => keys.ArrowRight || keys.KeyD;
 const kJumpHeld = () => keys.Space || keys.ArrowUp || keys.KeyW;
@@ -331,7 +432,7 @@ function showMenu(caught) {
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0); ctx.clearRect(0, 0, 720, 96);
     drawShelf(360, 34, 144, 1.15, true);
   });
-  $('menu').classList.remove('hidden'); $('win').classList.add('hidden');
+  $('menu').scrollTop = 0; $('menu').classList.remove('hidden'); $('win').classList.add('hidden');
 }
 // draw onto another canvas with the same helpers
 function onCanvas(c, fn) { const main = ctx; ctx = c.getContext('2d'); fn(); ctx = main; }
@@ -1955,7 +2056,7 @@ function render() {
   }
   for (const s of level.solids) if (s.x + s.w > vx0 && s.x < vx1) drawSolid(s);
   if (level.n === 1) {
-    txt('← → move   ·   Space jump   ·   J swing your club   ·   B block', 330, 330, 18, '#fff3d6');
+    txt(touch ? 'Jump the gaps   ·   Swing your club   ·   Hold Block to guard' : '← → move   ·   Space jump   ·   J swing your club   ·   B block', 330, 330, 18, '#fff3d6');
     txt('Raptors and pterodactyls take 5 club hits', 330, 358, 16, '#fff3d6');
   }
   if (boss) bossAt(level.n).draw(boss);
@@ -1978,7 +2079,7 @@ function render() {
     ctx.globalAlpha = Math.min(1, bannerT); txt(banner, W / 2, 150, 46, '#ffcc4d'); ctx.globalAlpha = 1;
   }
   if (boss && boss.state === 'intro') txt(bossAt(level.n).hint, W / 2, 205, 18, '#fff3d6');
-  if (paused) { ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(0, 0, W, H); txt('PAUSED', W / 2, H / 2, 56, '#fff3d6'); txt('Press P to resume', W / 2, H / 2 + 50, 20, '#fff3d6'); }
+  if (paused && !touch) { ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(0, 0, W, H); txt('PAUSED', W / 2, H / 2, 56, '#fff3d6'); txt('Press P to resume', W / 2, H / 2 + 50, 20, '#fff3d6'); }
   if (state === 'LEVEL_CLEAR') { ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(0, 0, W, H); txt('LEVEL ' + level.n + ' CLEAR!', W / 2, H / 2 - 20, 56, '#9bff7a'); }
   if (state === 'CAUGHT_ANIM') {
     ctx.fillStyle = 'rgba(80,0,0,' + Math.min(0.6, stateT) + ')'; ctx.fillRect(0, 0, W, H);
@@ -1995,7 +2096,7 @@ function frame(now) {
     acc += dt;
     while (acc >= STEP) { update(STEP); acc -= STEP; pressed = {}; }
   } else { acc = 0; pressed = {}; }
-  render();
+  render(); showPad();
   requestAnimationFrame(frame);
 }
 showMenu(false);

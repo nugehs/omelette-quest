@@ -15,6 +15,8 @@ A 2D caveman platformer. Outrun the velociraptors and pterodactyls across 10 lev
 | B (hold) | Block with your club |
 | P | Pause |
 
+On a phone or tablet, buttons appear on screen for all of these. It works upright, but sideways gives a bigger picture.
+
 ## Rules
 
 - You have 10 hearts. Raptors, pterodactyls, flower minions, crabs and fish each take one when they hit you.
