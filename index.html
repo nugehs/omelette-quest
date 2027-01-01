@@ -115,6 +115,7 @@ const sfx = {
   whip: () => { noise(0.16, 0.2, 3200); tone(700, 0.14, 'sawtooth', 0.03, 160); },
   spit: () => tone(180, 0.18, 'triangle', 0.09, 520),
   splash: () => noise(0.25, 0.09, 1500),
+  bounce: () => tone(260, 0.16, 'triangle', 0.12, 880),
   pop: () => tone(700, 0.08, 'sine', 0.09, 1500),
   wilt: () => tone(420, 2.2, 'triangle', 0.07, 60),
   berry: () => arp([660, 880, 1175], 70, 'triangle'),
@@ -142,7 +143,7 @@ const kJumpPressed = () => pressed.Space || pressed.ArrowUp || pressed.KeyW;
 const kDownPressed = () => pressed.ArrowDown || pressed.KeyS;
 const kAttackPressed = () => pressed.KeyJ || pressed.KeyX || pressed.KeyZ || pressed.KeyK;
 
-const BLOCK_TIME = 0.8, BLOCK_REST = 0.4; // longest guard per press, and the wait before the next one
+const BLOCK_MIN = 0.25; // even a quick tap of B guards for this long; holding it guards for as long as you hold
 
 // ---------- game state ----------
 let state = 'MENU', stateT = 0, globalT = 0, paused = false;
@@ -161,7 +162,7 @@ const BOSSES = [
     hint: 'Only its roots can be hurt. Club them!',
     make: () => makeFlytrap(), update: updateFlytrap, strike: strikeFlytrap, draw: drawFlytrap },
   { level: 33, name: 'EMPEROR SHARKTOOTH', short: 'Emperor Sharktooth', relic: 'Shark tooth', got: 'You got the shark tooth!', sub: 'It is still sharp. Mind your fingers.',
-    hint: 'He is fast! Jump his charge, then hit him. Pop the bubbles with your club.',
+    hint: 'Your club cannot hurt him. Knock his own bubbles back at him!',
     make: () => makeShark(), update: updateShark, strike: strikeShark, draw: drawShark },
   { level: 44, short: 'Supernova Phoenix', relic: 'Phoenix feather' }, // 4 hearts: star minions, black hole, rainbow beam, swoop and peck
   { level: 55, short: 'Reptilian Giant', relic: 'Lizard scale' },      // about 4 hearts: crocodiles, acid breath, charge, bite, tail whip, claw swipe
@@ -193,7 +194,7 @@ function makeFish(cx) {
   return { type: 'fish', x: cx - 20, y: GROUND + 70, w: 40, h: 26, vx: 0, vy: 0, hp: 2, maxHp: 2, face: -1, state: 'under', t: 0.6 + Math.random() * 1.5, flash: 0, anim: 0, lastSwing: -1, dead: false };
 }
 function makeBubble(x, y, a) {
-  return { type: 'bubble', x: x - 17, y: y - 17, w: 34, h: 34, vx: Math.cos(a) * 190, vy: Math.sin(a) * 190, hp: 1, maxHp: 1, face: 1, t: 4.5, flash: 0, anim: Math.random() * 6, lastSwing: -1, dead: false };
+  return { type: 'bubble', x: x - 17, y: y - 17, w: 34, h: 34, vx: Math.cos(a) * 240, vy: Math.sin(a) * 240, hp: 1, maxHp: 1, face: 1, t: 4.5, flash: 0, anim: Math.random() * 6, lastSwing: -1, dead: false };
 }
 function makeRex() {
   return { x: 650, y: GROUND - 200, w: 230, h: 200, vx: 0, face: -1, hp: 100, maxHp: 100, state: 'intro', t: 2.0,
@@ -293,7 +294,7 @@ function buildBoss(n) {
 
 function makePlayer(x, y) {
   return { x, y, w: 30, h: 52, vx: 0, vy: 0, face: 1, onGround: false, coyote: 0, jumpBuf: 0, dropT: 0,
-    hearts: 10, invuln: 0, stun: 0, swing: 0, swingCd: 0, swingId: 0, block: 0, blockCd: 0, anim: 0, safe: { x, y } };
+    hearts: 10, invuln: 0, stun: 0, swing: 0, swingCd: 0, swingId: 0, block: 0, anim: 0, safe: { x, y } };
 }
 
 function startLevel(n) {
@@ -381,21 +382,21 @@ function burst(x, y, color, n, speed) {
 function dust(x, y, n) {
   for (let i = 0; i < n; i++) particles.push({ x: x + (Math.random() - 0.5) * 16, y: y - 2, vx: (Math.random() - 0.5) * 120, vy: -20 - Math.random() * 50, life: 0.35 + Math.random() * 0.3, max: 0.65, color: 'rgba(220,200,165,0.75)', size: 3 + Math.random() * 4 });
 }
-function addText(x, y, str, color = '#fff') { texts.push({ x, y, str, color, life: 0.9 }); }
+function addText(x, y, str, color = '#fff', size = 18) { texts.push({ x, y, str, color, size, life: 0.9 }); }
 
 // ---------- player ----------
 function clubBox(p) { return { x: p.face > 0 ? p.x + p.w - 6 : p.x - 52 + 6, y: p.y - 16, w: 52, h: p.h + 12 }; }
 
 // a raised club stops any hit from the side you are facing (or from right above or below)
-function guards(p, fromX) { const d = fromX - (p.x + p.w / 2); return p.block > 0 && (Math.abs(d) < 22 || Math.sign(d) === p.face); }
+function guards(p, fromX, big) { const d = fromX - (p.x + p.w / 2); return p.block > 0 && (Math.abs(d) < (big ? 60 : 22) || Math.sign(d) === p.face); }
 function hurtPlayer(fromX, dmg = 1, canBlock = true) {
   const p = player;
   p.blocked = false;
   if (p.invuln > 0 || state !== 'PLAYING') return false;
-  if (canBlock && guards(p, fromX)) {
-    p.blocked = true; p.invuln = 0.5; p.guardFlash = 0.5; p.block = Math.min(p.block, 0.2); p.vx = -p.face * (160 + dmg * 70);
-    hitStop = 0.05; sfx.block(); burst(p.x + p.w / 2 + p.face * 24, p.y + 18, '#ffe066', 10, 240);
-    addText(p.x + p.w / 2, p.y - 24, 'BLOCKED!', '#9fe8ff');
+  if (canBlock && guards(p, fromX, dmg > 1)) {
+    p.blocked = true; p.invuln = 0.5; p.guardFlash = 0.5; p.vx = -p.face * (160 + dmg * 70);
+    hitStop = dmg > 1 ? 0.12 : 0.05; shake = Math.max(shake, dmg * 4); sfx.block(); burst(p.x + p.w / 2 + p.face * 24, p.y + 18, '#ffe066', 8 + dmg * 6, 200 + dmg * 60);
+    addText(p.x + p.w / 2, p.y - 24, 'BLOCKED!', '#9fe8ff', dmg > 1 ? 30 : 18);
     return false;
   }
   p.hearts -= dmg; p.invuln = 1.3;
@@ -413,10 +414,11 @@ function updatePlayer(dt) {
   p.anim += dt;
   p.invuln = Math.max(0, p.invuln - dt); p.stun = Math.max(0, p.stun - dt);
   p.swingCd = Math.max(0, p.swingCd - dt); p.swing = Math.max(0, p.swing - dt); p.dropT = Math.max(0, p.dropT - dt);
-  // hold B to guard; it drops by itself, so it has to be timed
-  p.guardFlash = Math.max(0, (p.guardFlash || 0) - dt); p.blockCd = Math.max(0, p.blockCd - dt);
-  if (p.block > 0) { p.block = keys.KeyB && p.stun <= 0 ? Math.max(0, p.block - dt) : 0; if (p.block <= 0) p.blockCd = BLOCK_REST; }
-  else if (pressed.KeyB && p.blockCd <= 0 && p.swing <= 0 && p.stun <= 0) p.block = BLOCK_TIME;
+  // hold B to guard
+  p.guardFlash = Math.max(0, (p.guardFlash || 0) - dt);
+  if (p.stun > 0 || (kAttackPressed() && !keys.KeyB)) p.block = 0;
+  else if ((keys.KeyB || pressed.KeyB) && p.swing <= 0) p.block = BLOCK_MIN;
+  else p.block = Math.max(0, p.block - dt);
   let dir = 0;
   if (p.stun <= 0) { if (kLeft()) dir -= 1; if (kRight()) dir += 1; }
   if (p.stun <= 0) p.vx = approach(p.vx, dir * (p.block > 0 ? 90 : 270), (p.onGround ? 2400 : 1500) * dt);
@@ -552,8 +554,25 @@ function updateFish(e, dt) {
   e.vy += GRAV * dt; e.y += e.vy * dt;
   if (e.y > GROUND + 70 && e.vy > 0) { e.y = GROUND + 70; e.state = 'under'; e.t = 1.1 + Math.random(); if (near) sfx.splash(); }
 }
+// only the Emperor's own bubbles hurt him: a swing sends one back, a block only pops it
+const BUBBLE_DAMAGE = 5;
+function bounceBubble(e) {
+  e.back = true; e.t = 3; e.flash = 0.1; boss.learned = true; hitStop = 0.04;
+  const a = Math.atan2(boss.y - e.y - 17, boss.x - e.x - 17);
+  e.vx = Math.cos(a) * 560; e.vy = Math.sin(a) * 560;
+  sfx.bounce(); burst(e.x + 17, e.y + 17, '#ffe066', 8, 200);
+}
 function updateBubble(e, dt) {
+  if (e.dead) return;
   e.anim += dt; e.t -= dt;
+  if (e.back) { // homes in on him
+    const dx = boss.x - e.x - 17, dy = boss.y - e.y - 17, d = Math.hypot(dx, dy) || 1;
+    e.vx = approach(e.vx, dx / d * 560, 2600 * dt); e.vy = approach(e.vy, dy / d * 560, 2600 * dt);
+    e.x += e.vx * dt; e.y += e.vy * dt;
+    if (boss.state === 'dying' || e.t <= 0) e.dead = true;
+    else if (sharkParts(boss).some(c => circleHits(c, e))) { e.dead = true; sfx.pop(); bossHit(boss, e.x + 17, e.y + 17, BUBBLE_DAMAGE); }
+    return;
+  }
   e.x += e.vx * dt; e.y += (e.vy + Math.sin(e.anim * 4) * 40) * dt;
   if (e.t <= 0 || e.x < 30 || e.x > 896 || e.y < -40 || e.y > GROUND - 24) { e.dead = true; burst(e.x + 17, e.y + 17, '#d8f6ff', 5, 90); }
 }
@@ -567,6 +586,7 @@ const ENEMY = {
 };
 
 function damageEnemy(e, dmg, dir) {
+  if (e.type === 'bubble') { if (!e.back) bounceBubble(e); return; }
   e.hp -= dmg; e.flash = 0.15; hitStop = 0.05;
   addText(e.x + e.w / 2, e.y - 6, '-' + dmg, '#ffe066'); sfx.hit();
   burst(e.x + e.w / 2, e.y + e.h / 2, '#fff2c0', 6, 160);
@@ -658,7 +678,7 @@ function updateRex(r, dt) {
     const box = { x: r.x + 22, y: r.y + 20, w: r.w - 44, h: r.h - 20 };
     if (overlap(box, p)) {
       // only the charge hurts (2 hearts); otherwise she just shoves you aside
-      if (r.state === 'charge' && !r.hitPlayer) { if (hurtPlayer(rcx, 2)) r.hitPlayer = true; }
+      if (r.state === 'charge' && !r.hitPlayer) { if (hurtPlayer(rcx, 2)) r.hitPlayer = true; else if (p.blocked) { r.state = 'dazed'; r.t = 1.6; r.vx = 0; } /* a block stops her and dazes her briefly */ }
       else if (r.state !== 'charge') {
         const d = pcx < rcx ? -1 : 1;
         p.x = d < 0 ? box.x - p.w : box.x + box.w; p.vx = d * 200;
@@ -717,10 +737,13 @@ function updateFlytrap(f, dt) {
       [r.phase, r.t] = next[r.phase];
       if (r.phase === 'strike') { sfx.whip(); shake = Math.max(shake, 8); }
     }
-    if (r.phase === 'strike' && f.state !== 'dying' && overlap(rootBox(r), p)) hurtPlayer(r.kind === 'sweep' ? FX : r.x, 3);
+    if (r.phase === 'strike' && f.state !== 'dying' && overlap(rootBox(r), p)) {
+      hurtPlayer(r.kind === 'sweep' ? FX : r.x, 3);
+      if (p.blocked) { r.phase = 'limp'; r.t = 1.9; } // a blocked root drops at once
+    }
   }
   f.roots = f.state === 'dying' ? [] : f.roots.filter(r => r.phase !== 'gone');
-  const calm = f.state === 'idle' || f.state === 'intro' || f.state === 'whip' || f.state === 'spit';
+  const calm = f.state === 'idle' || f.state === 'intro' || f.state === 'reel' || f.state === 'whip' || f.state === 'spit';
   if (calm) glide(FX + clamp((pcx - FX) * 0.35, -120, 120), 175 + Math.sin(f.anim * 2.4) * 12, 4);
   f.tilt = approach(f.tilt, calm ? Math.sin(f.anim * 1.7) * 0.12 : clamp((f.hx - FX) / 500, -0.6, 0.6), dt * 3);
   f.open = approach(f.open, f.state === 'aim' || f.state === 'lunge' || f.state === 'spit' ? 1 : f.state === 'intro' ? 0.5 + 0.5 * Math.sin(f.anim * 9) : 0, dt * 7);
@@ -753,9 +776,15 @@ function updateFlytrap(f, dt) {
         burst(f.hx, f.hy + 30, '#b8e04a', 10, 200);
       } else { f.hx += dx / d * step; f.hy += dy / d * step; }
       const nx = clamp(f.hx, p.x, p.x + p.w), ny = clamp(f.hy, p.y, p.y + p.h);
-      if (Math.hypot(nx - f.hx, ny - f.hy) < 42) hurtPlayer(f.hx, 3);
+      if (Math.hypot(nx - f.hx, ny - f.hy) < 42) {
+        hurtPlayer(f.hx, 3);
+        if (p.blocked) { f.state = 'reel'; f.t = 1.1; f.open = 0; } // a block knocks its head back
+      }
       break;
     }
+    case 'reel':
+      if (f.t <= 0) { f.state = 'idle'; f.t = 0.5; }
+      break;
     case 'stuck':
       if (f.t <= 0) {
         if (--f.combo > 0) { f.state = 'aim'; f.t = 0.5; f.locked = false; }
@@ -788,7 +817,8 @@ function strikeFlytrap(f, cb, p) {
 
 // ---------- boss: Emperor Sharktooth ----------
 // Faster and more pressuring than the others: he keeps swimming after you and leaves little rest.
-// Two attacks: a bite and charge (3 hearts), and bubbles (1 heart each). He can be hit at any time.
+// Two attacks: a bite and charge (3 hearts), and bubbles (1 heart each).
+// The club does nothing to him: he is beaten with his own bubbles, so he spits after every charge.
 function makeShark() {
   return { x: 720, y: 190, vx: 0, vy: 0, face: -1, pitch: -0.6, hp: 100, maxHp: 100, drops: 0, state: 'intro', t: 2.0, open: 0, combo: 0, last: '', runs: 0,
     ang: Math.PI, locked: false, anim: 0, flash: 0, deadT: 0, lastSwing: -1 };
@@ -796,7 +826,7 @@ function makeShark() {
 // circles along his body: mouth, chest, tail
 function sharkParts(k) {
   const c = Math.cos(k.pitch) * k.face, s = Math.sin(k.pitch);
-  return [[74, 28], [8, 36], [-62, 26]].map(([d, r]) => ({ x: k.x + c * d, y: k.y + s * d, r }));
+  return [[74, 32], [8, 40], [-62, 26]].map(([d, r]) => ({ x: k.x + c * d, y: k.y + s * d, r }));
 }
 function circleHits(c, b) { return Math.hypot(clamp(c.x, b.x, b.x + b.w) - c.x, clamp(c.y, b.y, b.y + b.h) - c.y) < c.r; }
 function updateShark(k, dt) {
@@ -819,10 +849,10 @@ function updateShark(k, dt) {
       if (pcx + side * 240 < 110 || pcx + side * 240 > 850) side = -side;
       steer(pcx + side * 240, clamp(pcy - 20, 120, GROUND - 70), 380 + 120 * rage, 1500);
       if (k.t > 0) break;
-      const spit = k.last !== 'spit' && (k.runs > 1 || Math.random() < 0.4);
+      const spit = k.last !== 'spit' && (k.runs > 0 || Math.random() < 0.4);
       k.last = spit ? 'spit' : 'charge';
       if (spit) { k.runs = 0; k.state = 'spit'; k.t = 0.5; }
-      else { k.runs++; k.state = 'aim'; k.t = 0.75 - 0.2 * rage; k.combo = rage > 0.6 ? 2 : 1; k.locked = false; sfx.screech(); }
+      else { k.runs++; k.state = 'aim'; k.t = 0.6 - 0.15 * rage; k.combo = rage > 0.4 ? 2 : 1; k.locked = false; sfx.screech(); }
       break;
     }
     case 'aim': // coil back with his mouth open, then commit just before he goes
@@ -831,21 +861,24 @@ function updateShark(k, dt) {
       if (k.t < 0.12) k.locked = true;
       pitch = Math.asin(clamp(Math.sin(k.ang), -1, 1));
       steer(k.x - Math.cos(k.ang) * 40, k.y - Math.sin(k.ang) * 40, 120, 1500);
-      if (k.t <= 0) { k.state = 'charge'; k.t = 0.62; const sp = 700 + 200 * rage; k.vx = Math.cos(k.ang) * sp; k.vy = Math.sin(k.ang) * sp; sfx.whip(); }
+      if (k.t <= 0) { k.state = 'charge'; k.t = 0.62; const sp = 800 + 220 * rage; k.vx = Math.cos(k.ang) * sp; k.vy = Math.sin(k.ang) * sp; sfx.whip(); }
       break;
     case 'charge': {
       pitch = Math.asin(clamp(Math.sin(k.ang), -1, 1));
       open = 0.55 + 0.45 * Math.sin(k.anim * 40); // snapping
       if (Math.random() < dt * 40) particles.push({ x: k.x - k.face * 90, y: k.y + Math.random() * 40 - 20, vx: 0, vy: -60, life: 0.6, max: 0.6, color: 'rgba(216,246,255,0.8)', size: 3 + Math.random() * 4 });
       if (k.y > GROUND - 50 && k.vy > 0) { k.vy = 0; k.ang = k.face > 0 ? 0 : Math.PI; }
-      if (sharkParts(k).slice(0, 2).some(c => circleHits(c, p))) hurtPlayer(k.x, 3);
-      if (k.t <= 0 || k.x <= 105 || k.x >= 855) { k.state = 'turn'; k.t = 1.15 - 0.35 * rage; sfx.chomp(); shake = Math.max(shake, 7); }
+      if (sharkParts(k).slice(0, 2).some(c => circleHits(c, p))) {
+        hurtPlayer(k.x, 3);
+        if (p.blocked) { k.state = 'turn'; k.t = 1.1; k.combo = 1; k.vx = Math.sign(k.x - pcx) * 620; k.vy = -160; break; } // a block bounces him off
+      }
+      if (k.t <= 0 || k.x <= 105 || k.x >= 855) { k.state = 'turn'; k.t = 0.8 - 0.3 * rage; sfx.chomp(); shake = Math.max(shake, 7); }
       break;
     }
     case 'turn':
       pitch = 0; k.vx = approach(k.vx, 0, 2600 * dt); k.vy = approach(k.vy, 0, 2600 * dt);
       if (k.t <= 0) {
-        if (--k.combo > 0) { k.state = 'aim'; k.t = 0.55; k.locked = false; }
+        if (--k.combo > 0) { k.state = 'aim'; k.t = 0.45; k.locked = false; }
         else { k.state = 'stalk'; k.t = 0.9 - 0.3 * rage; }
       }
       break;
@@ -872,7 +905,7 @@ function updateShark(k, dt) {
 }
 function strikeShark(k, cb, p) {
   const c = sharkParts(k).find(c => circleHits(c, cb));
-  if (c) { k.lastSwing = p.swingId; bossHit(k, c.x, c.y, 2); }
+  if (c) { k.lastSwing = p.swingId; bossClunk(p, c.x, 'USE HIS BUBBLES!'); }
 }
 
 // ---------- update ----------
@@ -896,10 +929,10 @@ function update(dt) {
     }
     // contact damage
     for (const e of enemies) {
-      if (e.dead || state !== 'PLAYING') continue;
+      if (e.dead || e.back || state !== 'PLAYING') continue;
       if (overlap({ x: e.x + 7, y: e.y + 5, w: e.w - 14, h: e.h - 8 }, p)) {
         const hit = hurtPlayer(e.x + e.w / 2);
-        if (e.type === 'bubble' && (hit || p.blocked)) { e.dead = true; sfx.pop(); }
+        if (e.type === 'bubble' && (hit || p.blocked)) { e.dead = true; sfx.pop(); } // a block only pops it: you have to swing to send it back
         else if (p.blocked) { // a block knocks minions back
           e.vx = p.face * 300; e.vy = -220;
           if (e.type === 'ptero') { e.state = 'climb'; e.t = 0.7; } else e.stun = 0.6;
@@ -1699,7 +1732,9 @@ function drawFish(e) {
 }
 function drawBubble(e) {
   const x = e.x + 17, y = e.y + 17, w = Math.sin(e.anim * 7) * 1.4;
-  ctx.beginPath(); ctx.ellipse(x, y, 17 + w, 17 - w, 0, 0, 7); ctx.fillStyle = 'rgba(200,244,255,0.35)'; ctx.fill(); ctx.strokeStyle = '#eafcff'; ctx.lineWidth = 3; ctx.stroke();
+  if (e.back) { ctx.strokeStyle = 'rgba(255,224,102,0.5)'; ctx.lineWidth = 9; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - e.vx * 0.09, y - e.vy * 0.09); ctx.stroke(); }
+  else if (boss && !boss.learned && e === enemies.find(b => b.type === 'bubble')) txt('HIT IT BACK!', x, y - 30, 14, '#ffe066');
+  ctx.beginPath(); ctx.ellipse(x, y, 17 + w, 17 - w, 0, 0, 7); ctx.fillStyle = e.back ? 'rgba(255,224,102,0.6)' : 'rgba(200,244,255,0.35)'; ctx.fill(); ctx.strokeStyle = e.back ? '#fff3c0' : '#eafcff'; ctx.lineWidth = 3; ctx.stroke();
   ctx.fillStyle = 'rgba(255,255,255,0.95)'; ell(x - 6, y - 7, 5, 3, -0.7); circle(x + 7, y + 7, 1.8);
 }
 function drawShark(k) {
@@ -1931,7 +1966,7 @@ function render() {
     ctx.globalAlpha = Math.max(0, pt.life / pt.max); ctx.fillStyle = pt.color; circle(pt.x, pt.y, pt.size);
   }
   ctx.globalAlpha = 1;
-  for (const t of texts) { ctx.globalAlpha = Math.min(1, t.life * 2); txt(t.str, t.x, t.y, 18, t.color); }
+  for (const t of texts) { ctx.globalAlpha = Math.min(1, t.life * 2); txt(t.str, t.x, t.y, t.size, t.color); }
   ctx.globalAlpha = 1;
   ctx.restore();
 

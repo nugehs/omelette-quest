@@ -19,12 +19,12 @@ A 2D caveman platformer. Outrun the velociraptors and pterodactyls across 10 lev
 
 - You have 10 hearts. Raptors, pterodactyls, flower minions, crabs and fish each take one when they hit you.
 - Your club does 2 damage; raptors and pterodactyls have 10 hearts each, flower minions and crabs have 6, fish have 2.
-- A block stops all the damage from the side you are facing. It lasts up to 0.8 seconds, then needs a short rest. You move slowly and cannot swing while blocking.
+- A block stops all the damage from the side you are facing. Hold B for as long as you like, but you move slowly and cannot swing while blocking. Blocking a boss knocks it back.
 - Berries appear now and then and restore 2 hearts.
 - Each boss guards a relic. There are five to collect.
 - Level 11, T-Rex Queen: dodge her charge (2 hearts) on the platforms so she crashes into the wall, then club her while she is dazed. Her stomp summons pterodactyls.
 - Level 22, Venomous Flytrap: it lunges and chomps, whips with its roots (3 hearts each), and spits flower minions. It has 100 health and only its roots can be hurt.
-- Level 33, Emperor Sharktooth: he bites and charges (3 hearts) and spits bubbles (1 heart each). He has 100 health and can be hit at any time. Your club pops the bubbles.
+- Level 33, Emperor Sharktooth: he bites and charges (3 hearts) and spits bubbles (1 heart each). Your club cannot hurt him. Swing at a bubble to send it back (a block only pops it): each one that lands takes 5 of his 100 health.
 
 ## Adding the next boss
 
